@@ -4,7 +4,7 @@
 
 | 層 | モジュール | 主な関数 |
 |----|------------|----------|
-| 連続時間の遷移 | `statract.calib.ctmc` | `generator`、`transition`、`unique_times` |
+| 連続時間の遷移 | `statract.calib.ctmc` | `generator`、`transition`、`propagate`、`unique_times` |
 | 検査と前向き尤度 | `statract.calib.hmm` | `exam_matrices`、`forward_loglik`、`pad_series` |
 | 推定 | `statract.calib.fit` | `fit_mle`、`fit_nuts` |
 
@@ -52,5 +52,6 @@ draws = post.to_frame(transform={"log_lam": np.exp, "logit_d": expit})  # → st
 
 - 制約のない尺度（率は log、確率は logit）で書きます。境界に張りついた推定値の標準誤差は使えません（`table()` の `at_bound`）。
 - 重いのは `exp(Q t)` です。`unique_times` で異なる間隔ごとに 1 回だけ計算します。例では勾配 1 回が約 7 倍速くなりました。
+- 率が年齢で変わるときは、間隔を細かい段に分け、`trans` に関数を、段ごとの率を `trans_xs` に渡します。関数の中では `propagate(alpha, n_states, edges, rates)` で、`(S, S)` 行列を作らずに分布を進めます。CPU の XLA は小さい行列の積をまとめて計算するのが遅いので、人・段ごとに `transition` で行列を作るより数倍速くなります。
 - 純粋な尤度でない損失（尤度＋既報値との重みつき二乗誤差など）も渡せます。ただし「事後分布」の幅はその重みで変わります。
 - `fit_nuts` は `nll` がなめらかである必要があります。乱数を引く microsimulation で計算した損失はなめらかでないので、別の方法で較正します。

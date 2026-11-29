@@ -15,7 +15,7 @@ array is the same for everyone.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import jax
 import jax.numpy as jnp
@@ -89,13 +89,14 @@ def _lead(x: jax.Array, core: int, name: str) -> jax.Array:
 
 def forward_loglik(
     p0: jax.Array,
-    trans: jax.Array,
+    trans: jax.Array | Callable[[jax.Array, jax.Array], jax.Array],
     emission: jax.Array,
     y: jax.Array,
     *,
     reset: jax.Array | None = None,
     weight: jax.Array | None = None,
     mask: jax.Array | None = None,
+    trans_xs: object | None = None,
 ) -> jax.Array:
     """Log-likelihood of each person's exam series (scaled forward algorithm).
 
@@ -107,7 +108,11 @@ def forward_loglik(
         p0: State distribution before the first move, ``(S,)`` or ``(N, S)``.
         trans: Transition into exam ``k``: ``(S, S)`` or ``(N|1, K|1, S, S)``.
             For a person who enters at the first exam, use the identity for
-            ``k = 0``.
+            ``k = 0``. Or a function ``trans(alpha, k) -> alpha`` that moves
+            the ``(N, S)`` distributions to exam ``k`` (``k`` is a traced
+            integer, or the slice of ``trans_xs``). Use it when rates change within an interval (for
+            example yearly sub-steps with age-dependent rates), so the
+            ``(N, K, S, S)`` array is never built.
         emission: ``P(code | state)``: ``(S, Y)`` or ``(N|1, K|1, S, Y)``.
         y: Codes, integer ``(N, K)``. Values at padded exams are ignored.
         reset: Transition after each code: ``(Y, S, S)`` or
@@ -117,6 +122,11 @@ def forward_loglik(
             the likelihood. Default 1.
         mask: ``False`` for padding, ``(N, K)``. A masked exam changes
             nothing. Default: all ``True``.
+        trans_xs: With a function ``trans``: arrays (or a pytree of arrays)
+            with axes ``(N, K, ...)``; ``trans`` then gets the ``(N, ...)``
+            slice for exam ``k`` instead of ``k``. Prefer this to indexing a
+            closed-over array with ``k``: it keeps the gradient cost linear
+            in ``K``.
 
     Returns:
         Log-likelihood per person, ``(N,)``.
@@ -125,41 +135,69 @@ def forward_loglik(
     if y.ndim != 2:
         raise ValueError(f"y must be (N, K), got shape {y.shape}")
     n, k = y.shape
-    trans = _lead(trans, 2, "trans")
     emission = _lead(emission, 2, "emission")
-    s = trans.shape[-1]
+    s, n_codes = emission.shape[-2], emission.shape[-1]
+    move = trans if callable(trans) else None
+    if move is None:
+        trans = _lead(trans, 2, "trans")
     if reset is not None:
         reset = _lead(reset, 3, "reset")
     mask = jnp.ones((n, k), dtype=bool) if mask is None else jnp.asarray(mask, dtype=bool)
     w = jnp.ones((n, k)) if weight is None else jnp.asarray(weight, dtype=float)
     w = jnp.where(mask, w, 0.0)
-    yc = jnp.clip(jnp.where(mask, y, 0), 0, emission.shape[-1] - 1)
+    yc = jnp.clip(jnp.where(mask, y, 0), 0, n_codes - 1)
     p0 = jnp.broadcast_to(jnp.asarray(p0), (n, s))
     p0 = p0 / p0.sum(axis=-1, keepdims=True)
 
-    def pick(a: jax.Array, i: jax.Array) -> jax.Array:
-        return a[:, 0] if a.shape[1] == 1 else a[:, i]
+    # Per-exam inputs go through scan's xs (leading axis K). Indexing a closed-over (N, K, ...) array
+    # with the loop counter would make the backward pass rebuild the whole array at every exam.
+    def by_exam(a: jax.Array | None) -> tuple[jax.Array | None, jax.Array | None]:
+        """(per-exam slices with axis K first, or None; the shared value, or None)."""
+        if a is None:
+            return None, None
+        if a.shape[1] == 1:
+            return None, a[:, 0]
+        return jnp.moveaxis(a, 1, 0), None
 
-    def step(carry, i):
+    em_k, em_c = by_exam(emission)
+    rs_k, rs_c = by_exam(reset)
+    tr_k, tr_c = (None, None) if move is not None else by_exam(trans)
+    xs = {
+        "i": jnp.arange(k),
+        "y": jax.nn.one_hot(yc.T, n_codes, dtype=p0.dtype),
+        "m": mask.T,
+        "w": w.T,
+        "em": em_k,
+        "rs": rs_k,
+        "tr": tr_k,
+        "tx": None if trans_xs is None else jax.tree_util.tree_map(lambda a: jnp.moveaxis(a, 1, 0), trans_xs),
+    }
+
+    def step(carry, x):
         alpha, ll = carry
-        m = mask[:, i]
-        yi = yc[:, i]
-        pred = jnp.einsum("ns,nst->nt", alpha, jnp.broadcast_to(pick(trans, i), (n, s, s)))
-        em = jnp.broadcast_to(pick(emission, i), (n, s, emission.shape[-1]))
-        lik = jnp.take_along_axis(em, yi[:, None, None], axis=-1)[..., 0]
+        m, oh = x["m"], x["y"]
+        if move is not None:
+            pred = move(alpha, x["i"] if trans_xs is None else x["tx"])
+        else:
+            tr = x["tr"] if tr_k is not None else tr_c
+            pred = jnp.einsum("ns,nst->nt", alpha, jnp.broadcast_to(tr, (n, s, s)))
+        em = jnp.broadcast_to(x["em"] if em_k is not None else em_c, (n, s, n_codes))
+        lik = jnp.einsum("nsy,ny->ns", em, oh)
         joint = pred * lik
         c = joint.sum(axis=-1)
         c_safe = jnp.where(m, c, 1.0)
         post = joint / c_safe[:, None]
         if reset is not None:
-            rs = jnp.broadcast_to(pick(reset, i), (n, *reset.shape[2:]))
-            r_y = jnp.take_along_axis(rs, yi[:, None, None, None], axis=1)[:, 0]
-            post = jnp.einsum("ns,nst->nt", post, r_y)
+            rs = x["rs"] if rs_k is not None else rs_c
+            if rs.shape[0] == 1:
+                post = jnp.einsum("ns,yst,ny->nt", post, rs[0], oh)
+            else:
+                post = jnp.einsum("ns,nyst,ny->nt", post, rs, oh)
         alpha = jnp.where(m[:, None], post, alpha)
-        ll = ll + w[:, i] * jnp.log(c_safe)
+        ll = ll + x["w"] * jnp.log(c_safe)
         return (alpha, ll), None
 
-    (_, ll), _ = jax.lax.scan(step, (p0, jnp.zeros(n, dtype=p0.dtype)), jnp.arange(k))
+    (_, ll), _ = jax.lax.scan(step, (p0, jnp.zeros(n, dtype=p0.dtype)), xs)
     return ll
 
 

@@ -4,7 +4,7 @@ Disease-agnostic building blocks for **calibrating a hidden multi-state model** 
 
 | Layer | Module | Main functions |
 |-------|--------|----------------|
-| Continuous-time transitions | `statract.calib.ctmc` | `generator`, `transition`, `unique_times` |
+| Continuous-time transitions | `statract.calib.ctmc` | `generator`, `transition`, `propagate`, `unique_times` |
 | Exams and the forward likelihood | `statract.calib.hmm` | `exam_matrices`, `forward_loglik`, `pad_series` |
 | Fitting | `statract.calib.fit` | `fit_mle`, `fit_nuts` |
 
@@ -52,5 +52,6 @@ draws = post.to_frame(transform={"log_lam": np.exp, "logit_d": expit})  # → st
 
 - Work on an unconstrained scale (log rates, logit probabilities). An estimate at a bound has no valid standard error (`at_bound` in `table()`).
 - `exp(Q t)` is the costly part. Compute it once per distinct gap with `unique_times`. In the example this made one gradient about 7 times faster.
+- When rates change with age, split each gap into steps and pass a function as `trans` with the per-step rates in `trans_xs`; inside it, `propagate(alpha, n_states, edges, rates)` moves the distributions without building `(S, S)` matrices. Batched tiny matrix products are slow in XLA on CPU, so this is several times faster than `transition` for one matrix per person and step.
 - A loss that is not a pure likelihood (for example a likelihood plus weighted squared errors to published targets) can be passed too, but its "posterior" width then depends on those weights.
 - `fit_nuts` needs `nll` to be smooth. A loss computed by microsimulation with random draws is not; calibrate that kind of model another way.

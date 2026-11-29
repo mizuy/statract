@@ -28,6 +28,7 @@ from statract.calib import (
     forward_loglik,
     generator,
     pad_series,
+    propagate,
     transition,
     unique_times,
 )
@@ -107,6 +108,22 @@ def test_generator_and_transition_match_scipy() -> None:
     np.testing.assert_allclose(np.asarray(batch[0, 1]), expm(np.asarray(q) * 2.0), rtol=1e-12)
 
 
+def test_transition_methods_and_propagate() -> None:
+    rng = np.random.default_rng(0)
+    edges = [(0, 1), (0, 4), (1, 2), (1, 3), (2, 3), (4, 5), (4, 6), (5, 6)]
+    rates = jnp.asarray(rng.uniform(0, 0.4, (50, 8)))
+    q = generator(7, edges, rates)
+    t = jnp.asarray(rng.uniform(0.1, 3.0, 50))
+    pade = transition(q, t, method="pade")
+    np.testing.assert_allclose(np.asarray(transition(q, t)), np.asarray(pade), atol=1e-13)
+    # Large norm: many squarings.
+    big = transition(q, 200.0)
+    np.testing.assert_allclose(np.asarray(big), np.asarray(transition(q, 200.0, method="pade")), atol=1e-10)
+    p = jnp.asarray(rng.dirichlet(np.ones(7), 50))
+    ref = jnp.einsum("bs,bst->bt", p, transition(q, 0.8, method="pade"))
+    np.testing.assert_allclose(np.asarray(propagate(p, 7, edges, rates, 0.8)), np.asarray(ref), atol=1e-14)
+
+
 def test_unique_times() -> None:
     t = np.array([[0.0, 2.0004], [2.0, 0.0]])
     values, index = unique_times(t, decimals=3)
@@ -151,6 +168,28 @@ def test_mask_and_weight() -> None:
     # Weight 0 on exam 1 leaves only log P(y2 | y1).
     w = np.ones(y.shape)
     w[:, 0] = 0.0
+    # A function that moves the distributions gives the same result.
+    tr = transition(q, gap)
+
+    def move(alpha, k):
+        return jnp.einsum("ns,nst->nt", alpha, tr[:, k])
+
+    np.testing.assert_allclose(
+        np.asarray(forward_loglik(p0, move, em, y, reset=rs, mask=mask)), full, rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        np.asarray(
+            forward_loglik(p0, lambda a, t: jnp.einsum("ns,nst->nt", a, t), em, y, reset=rs, mask=mask, trans_xs=tr)
+        ),
+        full,
+        rtol=1e-12,
+    )
+    # Per-person, per-exam emission and reset arrays give the same result.
+    em_nk = jnp.broadcast_to(em, (*y.shape, *em.shape))
+    rs_nk = jnp.broadcast_to(rs, (*y.shape, *rs.shape))
+    np.testing.assert_allclose(
+        np.asarray(forward_loglik(p0, transition(q, gap), em_nk, y, reset=rs_nk, mask=mask)), full, rtol=1e-12
+    )
     part = forward_loglik(p0, transition(q, gap), em, y, reset=rs, mask=mask, weight=w)
     l1 = np.asarray(forward_loglik(p0, transition(q, gap[:, :1]), em, y[:, :1], reset=rs))
     np.testing.assert_allclose(np.asarray(part), full - l1, rtol=1e-10, atol=1e-12)

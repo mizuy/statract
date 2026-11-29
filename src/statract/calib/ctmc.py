@@ -39,13 +39,30 @@ def generator(n_states: int, edges: Sequence[tuple[int, int]], rates: jax.Array 
     return q - jnp.eye(n_states, dtype=rates.dtype) * q.sum(axis=-1, keepdims=True)
 
 
-def transition(q: jax.Array, t: jax.Array | float) -> jax.Array:
+def transition(
+    q: jax.Array,
+    t: jax.Array | float,
+    *,
+    method: str = "taylor",
+    order: int = 12,
+    max_squarings: int = 10,
+) -> jax.Array:
     """Transition probabilities ``P(t) = exp(Q t)``.
 
     Args:
         q: Generator ``(S, S)``, or a batch ``(..., S, S)``.
         t: Elapsed time. A scalar, or an array that broadcasts against the
             batch shape of ``q`` (for example one gap per person).
+        method: ``"taylor"`` (default): scaling and squaring with a Taylor
+            series, vectorized over the batch. Each matrix is scaled so its
+            norm is at most 0.5, so the series error is below ``0.5 ** (order
+            + 1) / (order + 1)!`` (about 1e-13 for ``order`` 12) before
+            squaring. ``"pade"``: ``jax.scipy.linalg.expm``, much slower on
+            large batches.
+        order: Taylor order.
+        max_squarings: Largest number of squarings, so ``|Q t|`` up to
+            ``0.5 * 2 ** max_squarings`` (512 by default) is handled. Larger
+            norms raise no error but lose accuracy.
 
     Returns:
         ``P`` with shape ``(*broadcast(batch, t.shape), S, S)``. Row ``i`` is
@@ -56,7 +73,28 @@ def transition(q: jax.Array, t: jax.Array | float) -> jax.Array:
     a = q * t[..., None, None]
     s = a.shape[-1]
     flat = a.reshape(-1, s, s)
-    return jax.vmap(expm)(flat).reshape(a.shape)
+    if method == "pade":
+        return jax.vmap(expm)(flat).reshape(a.shape)
+    if method != "taylor":
+        raise ValueError(f"method must be 'taylor' or 'pade', got {method!r}")
+    return _expm_taylor(flat, order, max_squarings).reshape(a.shape)
+
+
+def _expm_taylor(a: jax.Array, order: int, max_squarings: int) -> jax.Array:
+    """Batched ``exp(a)`` for ``a`` of shape ``(B, S, S)``."""
+    norm = jnp.abs(a).sum(axis=-1).max(axis=-1)  # infinity norm per matrix
+    sq = jnp.clip(jnp.ceil(jnp.log2(jnp.maximum(norm, 1e-300) / 0.5)), 0, max_squarings)
+    a = a / (2.0**sq)[:, None, None]
+    eye = jnp.broadcast_to(jnp.eye(a.shape[-1], dtype=a.dtype), a.shape)
+    out, term = eye, eye
+    for k in range(1, order + 1):
+        term = term @ a / k
+        out = out + term
+
+    def body(i, m):
+        return jnp.where((i < sq)[:, None, None], m @ m, m)
+
+    return jax.lax.fori_loop(0, max_squarings, body, out)
 
 
 def unique_times(t: np.ndarray, *, decimals: int | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -79,3 +117,50 @@ def unique_times(t: np.ndarray, *, decimals: int | None = None) -> tuple[np.ndar
         a = np.round(a, decimals)
     values, index = np.unique(a, return_inverse=True)
     return values, index.reshape(a.shape)
+
+
+def propagate(
+    p: jax.Array,
+    n_states: int,
+    edges: Sequence[tuple[int, int]],
+    rates: jax.Array,
+    t: jax.Array | float = 1.0,
+    *,
+    order: int = 18,
+) -> jax.Array:
+    """Move distributions forward: ``p @ exp(Q t)`` without forming ``exp(Q t)``.
+
+    Much faster than :func:`transition` when every row of ``p`` has its own
+    rates (for example one set per person and age step), because it works
+    on vectors and the sparse edge list instead of ``(S, S)`` matrices.
+
+    Args:
+        p: Distributions ``(..., S)``.
+        n_states: Number of states ``S``.
+        edges: ``(from, to)`` pairs.
+        rates: Rates ``(..., E)`` aligned with ``edges``, broadcasting with
+            ``p``'s batch shape.
+        t: Elapsed time, broadcasting with the batch shape.
+        order: Taylor order. Accurate when the total rate out of each state
+            times ``t`` is at most about 1 (error below ``1 / (order + 1)!``).
+            Split longer steps into several calls.
+
+    Returns:
+        ``(..., S)``.
+    """
+    p = jnp.asarray(p)
+    a = jnp.asarray(rates) * jnp.asarray(t, dtype=p.dtype)[..., None]
+    a = jnp.broadcast_to(a, (*jnp.broadcast_shapes(a.shape[:-1], p.shape[:-1]), len(edges)))
+    # Work column by column so XLA fuses each Taylor term into one elementwise pass.
+    rate = [a[..., e] for e in range(len(edges))]
+    term = [p[..., i] for i in range(n_states)]
+    out = list(term)
+    for k in range(1, order + 1):
+        flow = [rate[e] * term[a_] for e, (a_, _) in enumerate(edges)]
+        nxt = [jnp.zeros_like(term[0]) for _ in range(n_states)]
+        for e, (a_, b_) in enumerate(edges):
+            nxt[a_] = nxt[a_] - flow[e]
+            nxt[b_] = nxt[b_] + flow[e]
+        term = [v / k for v in nxt]
+        out = [o + v for o, v in zip(out, term, strict=True)]
+    return jnp.stack(out, axis=-1)

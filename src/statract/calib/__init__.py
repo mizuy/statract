@@ -3,7 +3,8 @@
 Modules
 -------
 ctmc
-    Generator matrices and transition probabilities ``exp(Q t)``.
+    Generator matrices, transition probabilities ``exp(Q t)``, and
+    ``propagate`` for moving distributions with per-row rates.
 hmm
     Exam matrices (detection, resection) and the forward log-likelihood of
     exam series.
@@ -31,7 +32,7 @@ except ImportError as exc:  # pragma: no cover - depends on the environment
 
 jax.config.update("jax_enable_x64", True)
 
-from statract.calib.ctmc import generator, transition, unique_times
+from statract.calib.ctmc import generator, propagate, transition, unique_times
 from statract.calib.fit import MleResult, NutsResult, fit_mle, fit_nuts
 from statract.calib.hmm import exam_matrices, forward_loglik, pad_series
 
@@ -44,6 +45,7 @@ __all__ = [
     "forward_loglik",
     "generator",
     "pad_series",
+    "propagate",
     "transition",
     "unique_times",
 ]
