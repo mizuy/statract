@@ -11,6 +11,7 @@ Work on an unconstrained scale (log rates, logit probabilities). Bounds in
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -131,12 +132,19 @@ def fit_mle(
             cache[kind, s] = jax.jit(jax.value_and_grad(f) if kind == "vg" else _hvp(f))
         return cache[kind, s]
 
+    best = [np.inf]
+
     def fun(x: np.ndarray) -> tuple[float, np.ndarray]:
         v, g = compiled("vg", x)(jnp.asarray(x))
         v = float(v)
-        if not np.isfinite(v):
-            return np.inf, np.zeros(k)
-        return v, np.asarray(g, dtype=float)
+        g = np.asarray(g, dtype=float)
+        if not (np.isfinite(v) and np.all(np.isfinite(g))):
+            # A trial point where the loss breaks down (overflow, nan). SciPy's line search stops on
+            # inf, so return a large finite value instead: it then backs off to a shorter step.
+            ref = best[0] if np.isfinite(best[0]) else 0.0
+            return ref + 1e6 * (1.0 + abs(ref)), np.zeros(k)
+        best[0] = min(best[0], v)
+        return v, g
 
     if options is None:
         options = {"ftol": 1e-14, "gtol": 1e-8, "maxiter": 2000} if method.upper() == "L-BFGS-B" else {}
@@ -266,8 +274,11 @@ def fit_nuts(
         seed: Random seed.
         init_jitter: Standard deviation of noise added to ``x0`` for each
             chain.
-        dense_mass: Adapt a full mass matrix (good for correlated
-            parameters).
+        dense_mass: Adapt a full mass matrix. Good when the posterior is
+            close to a (correlated) normal. On a curved ridge (for example
+            a weakly identified pair) one full matrix cannot fit everywhere
+            and gives divergences and a small effective sample size; then
+            try ``False``.
         target_accept_prob: NUTS target acceptance.
         progress_bar: Show NumPyro's progress bar.
     """
@@ -298,4 +309,11 @@ def fit_nuts(
     mcmc.run(jax.random.PRNGKey(seed), init_params=init_params, extra_fields=("diverging",))
     draws = np.asarray(mcmc.get_samples(group_by_chain=True), dtype=float).reshape(num_chains, num_samples, k)
     div = int(np.asarray(mcmc.get_extra_fields()["diverging"]).sum())
+    if div > 0:
+        warnings.warn(
+            f"{div} divergent transitions: the draws may be biased. Try target_accept_prob=0.95, "
+            f"dense_mass={not dense_mass}, or a better scale for the parameters.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return NutsResult(names=labels, draws=draws, divergences=div)

@@ -29,6 +29,8 @@ from statract.calib import (
     generator,
     pad_series,
     propagate,
+    simulate_exams,
+    split_gaps,
     steps_for,
     transition,
     unique_times,
@@ -271,3 +273,83 @@ def test_fit_mle_static() -> None:
     res = fit_mle(nll, [3.0, -2.0], static=lambda x: 2 if np.max(np.abs(x)) > 2 else 1)
     np.testing.assert_allclose(res.x, [1.0, 1.0], atol=1e-6)
     assert set(seen) == {1, 2}
+
+
+def test_split_gaps() -> None:
+    time = np.array([[60.0, 62.5, 0.0]])
+    gap = np.array([[10.0, 2.5, 0.0]])
+    out = split_gaps(time, gap, step=1.0)
+    assert out["dt"].shape == (1, 3, 10)
+    np.testing.assert_allclose(out["dt"].sum(axis=-1), gap)
+    np.testing.assert_allclose(out["dt"][0, 1, :3], [2.5 / 3] * 3)
+    np.testing.assert_allclose(out["mid"][0, 0, :2], [50.5, 51.5])
+    np.testing.assert_allclose(out["mid"][0, 1, 0], 60.0 + 2.5 / 6)
+
+
+def test_simulate_exams_matches_closed_form() -> None:
+    """Simulated codes follow the closed-form probabilities (the simulator shares no code with forward_loglik)."""
+    n, lam, d = 40000, 0.03, 0.6
+    rng = np.random.default_rng(3)
+    g = rng.integers(1, 6, n).astype(float)
+    times = np.stack([np.full(n, 60.0), 60.0 + g], axis=1)
+    df = simulate_exams(
+        3, EDGES, lambda t: np.tile([lam, MU], (t.size, 1)), times, start=np.array([1.0, 0, 0]), entry=50.0,
+        detect={1: (d, 1)}, certain={2: 2}, stop_codes=(2,), seed=4, step=2.5,
+    )
+    wide = df.pivot(on="exam", index="id", values="y").sort("id")
+    keep = wide["0"].to_numpy() != 2  # cancer-free at 60, as in the closed form
+    y1 = wide["0"].to_numpy()[keep]
+    y2 = wide["1"].to_numpy()[keep]
+    gk = g[wide["id"].to_numpy()][keep]
+    for a in (0, 1):
+        for b in (0, 1, 2):
+            p = np.exp(_loglik_closed(lam, d, np.full(gk.size, a), np.full(gk.size, b), gk))
+            obs = int(((y1 == a) & (y2 == b)).sum())
+            assert abs(obs - p.sum()) < 4 * np.sqrt(p.sum()), (a, b, obs, p.sum())
+    # Cancer ends the series.
+    assert df.filter(pl.col("exam") == 1).height == n - int((wide["0"].to_numpy() == 2).sum())
+
+
+def test_recovers_truth_with_age_rates() -> None:
+    """Simulate with an age-dependent onset rate, fit with split_gaps + propagate, get the truth back."""
+    b0, b1, d = np.log(0.02), 0.05, 0.6
+    n = 2500
+    rng = np.random.default_rng(7)
+    first = rng.uniform(55, 70, n)
+    times = first[:, None] + np.concatenate([np.zeros((n, 1)), np.cumsum(rng.integers(1, 6, (n, 2)), axis=1)], axis=1)
+    times[rng.random(n) < 0.3, 2] = np.nan
+
+    def rates(age):
+        return np.stack([np.exp(b0 + b1 * (age - 60.0)), np.full_like(age, MU)], axis=1)
+
+    df = simulate_exams(3, EDGES, rates, times, start=np.array([1.0, 0, 0]), entry=50.0, detect={1: (d, 1)},
+                        certain={2: 2}, stop_codes=(2,), seed=8).with_columns(entry=pl.lit(50.0))
+    s = pad_series(df, id="id", time="time", obs="y", entry="entry")
+    sub = split_gaps(s["time"], s["gap"], step=1.0)
+    y, mask = jnp.asarray(s["y"]), jnp.asarray(s["mask"])
+    xs = (jnp.asarray(sub["mid"]), jnp.asarray(sub["dt"]))
+
+    def nll(theta, steps=1):
+        em, rs = exam_matrices(3, {1: (jax.nn.sigmoid(theta[2]), 1)}, certain={2: 2})
+
+        def move(alpha, x):
+            mid, dt = x
+            lam = jnp.exp(theta[0] + theta[1] * (mid - 60.0))
+            r = jnp.stack([lam, jnp.full_like(lam, MU)], axis=-1) * dt[..., None]
+
+            def one(a, r_m):
+                return propagate(a, 3, EDGES, r_m, order=14, steps=steps), None
+
+            return jax.lax.scan(one, alpha, jnp.moveaxis(r, 1, 0))[0]
+
+        return -forward_loglik(jnp.array([1.0, 0, 0]), move, em, y, reset=rs, mask=mask, trans_xs=xs).sum()
+
+    def static(theta):
+        lam = np.exp(np.clip(theta[0] + theta[1] * (sub["mid"] - 60.0), -50, 50))
+        return steps_for(np.stack([lam, np.full_like(lam, MU)], axis=-1), sub["dt"], EDGES)
+
+    truth = np.array([b0, b1, logit(d)])
+    res = fit_mle(nll, truth + np.array([0.5, -0.03, -0.5]), static=static)
+    assert res.success
+    z = (res.x - truth) / res.se
+    assert np.all(np.abs(z) < 3.5), z

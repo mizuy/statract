@@ -5,7 +5,8 @@
 | 層 | モジュール | 主な関数 |
 |----|------------|----------|
 | 連続時間の遷移 | `statract.calib.ctmc` | `generator`、`transition`、`propagate`、`steps_for`、`unique_times` |
-| 検査と前向き尤度 | `statract.calib.hmm` | `exam_matrices`、`forward_loglik`、`pad_series` |
+| 検査と前向き尤度 | `statract.calib.hmm` | `exam_matrices`、`forward_loglik`、`pad_series`、`split_gaps` |
+| 合成データ | `statract.calib.sim` | `simulate_exams` |
 | 推定 | `statract.calib.fit` | `fit_mle`、`fit_nuts` |
 
 extra で入れます：`pip install "statract[calib] @ git+https://github.com/mizuy/statract"`。`statract.calib` を読み込むと JAX は 64 ビット浮動小数点になります。
@@ -20,7 +21,7 @@ extra で入れます：`pip install "statract[calib] @ git+https://github.com/m
 - `weight = 0` の検査は、状態の更新には使い、尤度には入れません（解析期間より前の検査など）。
 - `mask = False` は詰め物です。
 
-## 例
+## 例 1：率が一定、検査 2 回
 
 3 状態（正常、病変、がん）。率 `lam`（正常 → 病変、推定）と `mu`（病変 → がん、固定）、発見率 `d`（推定）。全員がんなしで入り、1 回目の検査、`g` 年後に 2 回目を受けます。
 
@@ -48,11 +49,81 @@ post.summary(transform={"log_lam": np.exp, "logit_d": expit})
 draws = post.to_frame(transform={"log_lam": np.exp, "logit_d": expit})  # → statract.cea.run_psa
 ```
 
+## 例 2：率が年齢で変わる、検査の時期が人ごとに違う
+
+状態は同じです。発生率が年齢で変わり、`lam(age) = exp(b0 + b1 (age - 60))`、検査は 1 人 1〜4 回、年齢は人ごとに違います。データは縦長の表（1 行 = 1 検査）です。`split_gaps` で各間隔を 1 年以下の段に切り、段の中では中点の年齢の率で一定とし、`propagate` で分布を進めます。`trans_xs` で検査ごとの段を `move` に渡します。
+
+```python
+from statract.calib import pad_series, propagate, split_gaps, steps_for
+
+EDGES, MU = [(0, 1), (1, 2)], 0.01
+s = pad_series(df, id="id", time="age", obs="y", entry="entry")   # df: id, age, y, entry（= 50）
+sub = split_gaps(s["time"], s["gap"], step=1.0)                    # mid, dt: (N, K, M)
+y, mask = jnp.asarray(s["y"]), jnp.asarray(s["mask"])
+xs = (jnp.asarray(sub["mid"]), jnp.asarray(sub["dt"]))
+
+def nll(theta, steps=1):
+    em, rs = exam_matrices(3, {1: (jax.nn.sigmoid(theta[2]), 1)}, certain={2: 2})
+
+    def move(alpha, x):                                  # x: この検査の (mid, dt)、それぞれ (N, M)
+        mid, dt = x
+        lam = jnp.exp(theta[0] + theta[1] * (mid - 60.0))
+        r = jnp.stack([lam, jnp.full_like(lam, MU)], axis=-1) * dt[..., None]
+        one = lambda a, r_m: (propagate(a, 3, EDGES, r_m, order=14, steps=steps), None)
+        return jax.lax.scan(one, alpha, jnp.moveaxis(r, 1, 0))[0]
+
+    return -forward_loglik(jnp.array([1.0, 0, 0]), move, em, y, reset=rs, mask=mask, trans_xs=xs).sum()
+
+def static(theta):                                       # jit の外で：率×段 ≤ 1 になる等分の数
+    lam = np.exp(np.clip(theta[0] + theta[1] * (sub["mid"] - 60.0), -50, 50))
+    return steps_for(np.stack([lam, np.full_like(lam, MU)], axis=-1), sub["dt"], EDGES)
+
+mle = fit_mle(nll, [np.log(0.03), 0.0, 0.0], names=["b0", "b1", "logit_d"], static=static)
+```
+
+`static` が効くのは、最適値から遠い試しの点です。`b1` が大きいと高齢での率が大きくなり、Taylor 展開 1 回では不正確になります。`fit_mle` は評価のたびに先に `static(x)` を呼び、`steps` の値ごとに `nll(x, steps)` を 1 回だけコンパイルします（値は 2 のべき乗で、ふつうは 1 だけ）。
+
+## 合成データで確かめる
+
+実データに当てる前に、分かっている値から `simulate_exams` でデータを作り、推定でその値が戻るかを見ます。シミュレータは NumPy だけで書いてあり（率が区分的に一定なら正確）、尤度とコードを共有しないので、自分で書いた `nll` の確認にもなります。
+
+```python
+from statract.calib import simulate_exams
+
+rates = lambda age: np.stack([np.exp(b0 + b1 * (age - 60.0)), np.full_like(age, MU)], axis=1)
+df = simulate_exams(3, EDGES, rates, exam_ages, start=np.array([1.0, 0, 0]), entry=50.0,
+                    detect={1: (0.6, 1)}, certain={2: 2}, stop_codes=(2,), seed=1)
+```
+
+`tools/calib_synthetic_check.py` で例 2 を確かめました（3,000 人のデータを 100 組。真の値 `b0 = log 0.02`、`b1 = 0.04`、`d = 0.6`。出発点は真の値から離す）。
+
+| parameter | truth | mean estimate | SD of estimates | mean SE | 95% CI coverage |
+|---|---|---|---|---|---|
+| b0 | -3.912 | -3.909 | 0.057 | 0.060 | 0.92 |
+| b1 | 0.040 | 0.039 | 0.008 | 0.008 | 0.94 |
+| logit_d | 0.405 | 0.407 | 0.173 | 0.182 | 0.96 |
+
+1 回の推定はコンパイル込みで約 14 秒。
+
+推定値は真の値のまわりに集まり、ヘッセ行列の標準誤差は推定値のばらつきと一致し、95% 区間は約 95% の割合で真の値を含みます。1 組目のデータで、平らな事前分布の NUTS：
+
+| parameter | MLE | SE | posterior mean | posterior SD |
+|---|---|---|---|---|
+| b0 | -3.948 | 0.058 | -3.948 | 0.058 |
+| b1 | 0.039 | 0.008 | 0.039 | 0.009 |
+| logit_d | 0.481 | 0.189 | 0.481 | 0.190 |
+
+2 本 × 1,000 回、発散 0、CPU 4 コアで約 17 分。尤度が正規分布に近く事前分布が平らなので、事後分布は MLE とその標準誤差に一致します。
+
 ## 注意
 
 - 制約のない尺度（率は log、確率は logit）で書きます。境界に張りついた推定値の標準誤差は使えません（`table()` の `at_bound`）。
-- 重いのは `exp(Q t)` です。`unique_times` で異なる間隔ごとに 1 回だけ計算します。例では勾配 1 回が約 7 倍速くなりました。
-- 率が年齢で変わるときは、間隔を細かい段に分け、`trans` に関数を、段ごとの率を `trans_xs` に渡します。関数の中では `propagate(alpha, n_states, edges, rates)` で、`(S, S)` 行列を作らずに分布を進めます。CPU の XLA は小さい行列の積をまとめて計算するのが遅いので、人・段ごとに `transition` で行列を作るより数倍速くなります。
-- `propagate` が正確なのは「出る率×段の長さ」がおよそ 1 以下のときです。パラメータによって率が大きくなりうるなら、`steps` を jit の外で `steps_for` で決め、`fit_mle` に `static=` を渡します（値ごとに 1 回だけコンパイル）。jit の中で `lax.cond` で切り替えると、逆伝播が両方の枝を持つので勾配が数倍遅くなります。
+- 重いのは `exp(Q t)` です。`unique_times` で異なる間隔ごとに 1 回だけ計算します。例 1 では勾配 1 回が約 7 倍速くなりました。
+- 人・段ごとに行列が 1 つずつ要るときは、`transition` でなく `propagate` を使います。辺のリストで列ごとに計算し、`(S, S)` 行列を作りません。CPU の XLA は小さい行列の積をまとめて計算するのが遅いので、数倍速くなります。
+- 検査ごとの配列は `trans_xs` で渡します。`trans` の中で外の配列を `k` で引くと、逆伝播の計算量が検査の数の 2 乗で増えます。
+- `propagate` が正確なのは「出る率×段の長さ」がおよそ 1 以下のときです。パラメータによって率が大きくなりうるなら、`steps` を jit の外で `steps_for` で決め、`fit_mle` に `static=` を渡します。jit の中で `lax.cond` で切り替えると、逆伝播が両方の枝を持つので、手元の試験では勾配が約 4 倍遅くなりました。
+- 試しの点で損失が有限でない値になったとき、`fit_mle` は止まらずに大きな値を返し、直線探索に歩幅を縮めさせます。
+- ヘッセ行列は 1 列ずつ（ヘッセ行列とベクトルの積で）計算するので、メモリは勾配 1 回分ほどで済みます。
+- `fit_nuts` は発散した遷移があると警告します。既定の `dense_mass=True` は、事後分布が正規分布に近く、パラメータが相関しているときに向きます。曲がった尾根（1 人 1 回の検査など、2 つのパラメータが弱くしか決まらないとき）では発散が出て有効サンプル数が小さくなることがあり、`dense_mass=False` のほうがうまくいきました。
 - 純粋な尤度でない損失（尤度＋既報値との重みつき二乗誤差など）も渡せます。ただし「事後分布」の幅はその重みで変わります。
 - `fit_nuts` は `nll` がなめらかである必要があります。乱数を引く microsimulation で計算した損失はなめらかでないので、別の方法で較正します。

@@ -251,3 +251,31 @@ def pad_series(
     mask = np.zeros((n, k), dtype=bool)
     mask[row, col] = True
     return {"id": ids, "time": out_t, "gap": gap, "y": y, "weight": w, "mask": mask}
+
+
+def split_gaps(time: np.ndarray, gap: np.ndarray, *, step: float = 1.0) -> dict[str, np.ndarray]:
+    """Cut each gap before an exam into equal sub-steps of at most ``step``.
+
+    Use it when rates change with time (for example with age): hold the rates
+    constant within each sub-step, taken at its midpoint, and move with
+    :func:`~statract.calib.propagate` once per sub-step. Pass the result as
+    ``trans_xs`` to :func:`forward_loglik`.
+
+    Args:
+        time: Exam times ``(N, K)`` (for example from :func:`pad_series`).
+        gap: Time since the previous exam (or entry) ``(N, K)``.
+        step: Longest sub-step.
+
+    Returns:
+        Dict with ``mid`` (midpoint time of each sub-step) and ``dt`` (its
+        length), each ``(N, K, M)`` where ``M`` is the most sub-steps any gap
+        needs. Unused sub-steps have ``dt`` 0, which moves nothing.
+    """
+    time = np.asarray(time, dtype=float)
+    gap = np.asarray(gap, dtype=float)
+    n_sub = np.where(gap > 0, np.ceil(gap / step - 1e-9), 0).astype(int)
+    m = max(int(n_sub.max(initial=0)), 1)
+    j = np.arange(m)
+    dt = np.where(j < n_sub[..., None], gap[..., None] / np.maximum(n_sub[..., None], 1), 0.0)
+    mid = (time - gap)[..., None] + (j + 0.5) * dt
+    return {"mid": mid, "dt": dt}
