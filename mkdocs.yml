@@ -113,6 +113,7 @@ nav:
           - Wilkinson formula: models/formula.md
       - Figures: viz/overview.md
       - Cost-effectiveness: cea/overview.md
+      - Calibration: calib/overview.md
   - Learn:
       - はじめに:
           - 臨床の問いから始める統計: learn/index.md
@@ -220,6 +221,10 @@ nav:
           - microsim: api/cea/microsim.md
           - summarize: api/cea/summarize.md
           - sensitivity: api/cea/sensitivity.md
+      - Calibration:
+          - ctmc: api/calib/ctmc.md
+          - hmm: api/calib/hmm.md
+          - fit: api/calib/fit.md
       - Report:
           - artifacts: api/report/artifacts.md
           - task_io: api/report/task_io.md

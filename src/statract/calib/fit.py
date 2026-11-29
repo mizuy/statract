@@ -1,0 +1,270 @@
+"""Fit ``nll(theta)``: maximum likelihood and NUTS.
+
+The caller writes ``nll`` in ``jax.numpy`` (usually from
+:func:`statract.calib.forward_loglik`). Gradients and Hessians come from
+automatic differentiation, so no step sizes for finite differences are
+needed.
+
+Work on an unconstrained scale (log rates, logit probabilities). Bounds in
+:func:`fit_mle` are for safety; a standard error at a bound is not valid.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import polars as pl
+from scipy.optimize import minimize
+from scipy.stats import norm
+
+Objective = Callable[[jax.Array], jax.Array]
+"""``f(theta) -> scalar`` written in ``jax.numpy``."""
+
+Transform = Mapping[str, Callable[[np.ndarray], np.ndarray]]
+"""``{name: f}`` applied to estimates and interval ends (for example ``np.exp``)."""
+
+
+def _names(names: Sequence[str] | None, k: int) -> tuple[str, ...]:
+    out = tuple(names) if names is not None else tuple(f"theta{i}" for i in range(k))
+    if len(out) != k:
+        raise ValueError(f"names has {len(out)} entries but theta has {k}")
+    return out
+
+
+@dataclass(frozen=True)
+class MleResult:
+    """Result of :func:`fit_mle`."""
+
+    names: tuple[str, ...]
+    x: np.ndarray
+    nll: float
+    hessian: np.ndarray
+    cov: np.ndarray
+    se: np.ndarray
+    at_bound: np.ndarray
+    success: bool
+    message: str
+    nit: int
+    nfev: int
+
+    def table(self, *, level: float = 0.95, transform: Transform | None = None) -> pl.DataFrame:
+        """Estimates with Wald intervals on the working scale, then transformed.
+
+        Args:
+            level: Interval level.
+            transform: ``{name: f}``. ``f`` is applied to the estimate and to
+                both interval ends, so intervals stay valid for monotone ``f``
+                (``se`` stays on the working scale).
+        """
+        z = float(norm.ppf(0.5 + level / 2))
+        lo, hi = self.x - z * self.se, self.x + z * self.se
+        tf = dict(transform or {})
+        est, lower, upper = [], [], []
+        for i, n in enumerate(self.names):
+            f = tf.get(n, lambda v: v)
+            a, b = float(f(lo[i])), float(f(hi[i]))
+            est.append(float(f(self.x[i])))
+            lower.append(min(a, b))
+            upper.append(max(a, b))
+        return pl.DataFrame(
+            {
+                "name": list(self.names),
+                "estimate": est,
+                "se": self.se.tolist(),
+                "lower": lower,
+                "upper": upper,
+                "at_bound": self.at_bound.tolist(),
+            }
+        )
+
+
+def fit_mle(
+    nll: Objective,
+    x0: Sequence[float] | np.ndarray,
+    *,
+    names: Sequence[str] | None = None,
+    bounds: Sequence[tuple[float | None, float | None]] | None = None,
+    method: str = "L-BFGS-B",
+    options: dict | None = None,
+) -> MleResult:
+    """Minimize ``nll`` with exact gradients; standard errors from the Hessian.
+
+    Args:
+        nll: Negative log-likelihood (or any loss) in ``jax.numpy``.
+        x0: Start.
+        names: Parameter names. Default ``theta0, theta1, ...``.
+        bounds: Optional ``(low, high)`` per parameter, ``None`` for open.
+        method: A ``scipy.optimize.minimize`` method that uses gradients.
+        options: Passed to ``scipy.optimize.minimize``. For L-BFGS-B the
+            default is ``{"ftol": 1e-14, "gtol": 1e-8, "maxiter": 2000}``,
+            tighter than SciPy's, because exact gradients make it cheap and
+            a loose stop moves the estimate by a sizeable part of its SE.
+
+    Returns:
+        :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum; if
+        the Hessian is not positive definite, ``se`` is ``nan`` for the
+        whole fit.
+    """
+    x0 = np.asarray(x0, dtype=float)
+    k = x0.size
+    labels = _names(names, k)
+    vg = jax.jit(jax.value_and_grad(nll))
+
+    def fun(x: np.ndarray) -> tuple[float, np.ndarray]:
+        v, g = vg(jnp.asarray(x))
+        v = float(v)
+        if not np.isfinite(v):
+            return np.inf, np.zeros(k)
+        return v, np.asarray(g, dtype=float)
+
+    if options is None:
+        options = {"ftol": 1e-14, "gtol": 1e-8, "maxiter": 2000} if method.upper() == "L-BFGS-B" else {}
+    res = minimize(fun, x0, jac=True, method=method, bounds=bounds, options=options)
+    x = np.asarray(res.x, dtype=float)
+    h = np.asarray(jax.jit(jax.hessian(nll))(jnp.asarray(x)), dtype=float)
+    h = (h + h.T) / 2
+    try:
+        np.linalg.cholesky(h)
+        cov = np.linalg.inv(h)
+        se = np.sqrt(np.diag(cov))
+    except np.linalg.LinAlgError:
+        cov = np.full((k, k), np.nan)
+        se = np.full(k, np.nan)
+    at_bound = np.zeros(k, dtype=bool)
+    if bounds is not None:
+        for i, (lo, hi) in enumerate(bounds):
+            tol = 1e-8 * max(1.0, abs(x[i]))
+            at_bound[i] = (lo is not None and x[i] - lo <= tol) or (hi is not None and hi - x[i] <= tol)
+    return MleResult(
+        names=labels,
+        x=x,
+        nll=float(res.fun),
+        hessian=h,
+        cov=cov,
+        se=se,
+        at_bound=at_bound,
+        success=bool(res.success),
+        message=str(res.message),
+        nit=int(getattr(res, "nit", -1)),
+        nfev=int(getattr(res, "nfev", -1)),
+    )
+
+
+@dataclass(frozen=True)
+class NutsResult:
+    """Result of :func:`fit_nuts`. ``draws`` has shape ``(chains, draws, k)``."""
+
+    names: tuple[str, ...]
+    draws: np.ndarray
+    divergences: int
+    extra: dict = field(default_factory=dict)
+
+    def to_frame(self, *, transform: Transform | None = None) -> pl.DataFrame:
+        """One row per draw (``chain``, ``draw``, then parameters).
+
+        Pass the parameter columns to :func:`statract.cea.run_psa` as
+        ``param_draws``.
+        """
+        c, d, _ = self.draws.shape
+        tf = dict(transform or {})
+        data: dict[str, np.ndarray] = {
+            "chain": np.repeat(np.arange(c), d),
+            "draw": np.tile(np.arange(d), c),
+        }
+        for i, n in enumerate(self.names):
+            v = self.draws[:, :, i].reshape(-1)
+            data[n] = np.asarray(tf[n](v)) if n in tf else v
+        return pl.DataFrame(data)
+
+    def summary(self, *, transform: Transform | None = None) -> pl.DataFrame:
+        """Posterior mean, sd, 2.5 / 50 / 97.5 % quantiles, ESS and R-hat."""
+        from numpyro.diagnostics import effective_sample_size, split_gelman_rubin
+
+        tf = dict(transform or {})
+        rows = []
+        for i, n in enumerate(self.names):
+            raw = self.draws[:, :, i]
+            v = np.asarray(tf[n](raw)) if n in tf else raw
+            q = np.quantile(v, [0.025, 0.5, 0.975])
+            rows.append(
+                {
+                    "name": n,
+                    "mean": float(v.mean()),
+                    "sd": float(v.std(ddof=1)),
+                    "q2.5": float(q[0]),
+                    "median": float(q[1]),
+                    "q97.5": float(q[2]),
+                    "ess": float(effective_sample_size(raw)),
+                    "r_hat": float(split_gelman_rubin(raw)) if raw.shape[1] >= 4 else float("nan"),
+                }
+            )
+        return pl.DataFrame(rows)
+
+
+def fit_nuts(
+    nll: Objective,
+    x0: Sequence[float] | np.ndarray,
+    *,
+    log_prior: Objective | None = None,
+    names: Sequence[str] | None = None,
+    num_warmup: int = 1000,
+    num_samples: int = 1000,
+    num_chains: int = 1,
+    seed: int = 0,
+    init_jitter: float = 0.01,
+    dense_mass: bool = True,
+    target_accept_prob: float = 0.8,
+    progress_bar: bool = False,
+) -> NutsResult:
+    """Sample ``exp(-nll(theta) + log_prior(theta))`` with NUTS (NumPyro).
+
+    Args:
+        nll: Negative log-likelihood in ``jax.numpy``, on an unconstrained
+            scale.
+        x0: Start (the MLE is a good choice).
+        log_prior: Log prior density on the same scale. Default flat.
+        names: Parameter names.
+        num_warmup: Warm-up iterations per chain (step size and mass matrix
+            adaptation).
+        num_samples: Kept draws per chain.
+        num_chains: Chains, run one after another.
+        seed: Random seed.
+        init_jitter: Standard deviation of noise added to ``x0`` for each
+            chain.
+        dense_mass: Adapt a full mass matrix (good for correlated
+            parameters).
+        target_accept_prob: NUTS target acceptance.
+        progress_bar: Show NumPyro's progress bar.
+    """
+    from numpyro.infer import MCMC, NUTS
+
+    x0 = np.asarray(x0, dtype=float)
+    k = x0.size
+    labels = _names(names, k)
+
+    def potential(theta: jax.Array) -> jax.Array:
+        v = nll(theta)
+        if log_prior is not None:
+            v = v - log_prior(theta)
+        return v
+
+    kernel = NUTS(potential_fn=potential, dense_mass=dense_mass, target_accept_prob=target_accept_prob)
+    mcmc = MCMC(
+        kernel,
+        num_warmup=num_warmup,
+        num_samples=num_samples,
+        num_chains=num_chains,
+        chain_method="sequential",
+        progress_bar=progress_bar,
+    )
+    rng = np.random.default_rng(seed)
+    init = x0 + init_jitter * rng.standard_normal((num_chains, k))
+    init_params = jnp.asarray(init if num_chains > 1 else init[0])
+    mcmc.run(jax.random.PRNGKey(seed), init_params=init_params, extra_fields=("diverging",))
+    draws = np.asarray(mcmc.get_samples(group_by_chain=True), dtype=float).reshape(num_chains, num_samples, k)
+    div = int(np.asarray(mcmc.get_extra_fields()["diverging"]).sum())
+    return NutsResult(names=labels, draws=draws, divergences=div)

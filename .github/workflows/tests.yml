@@ -34,7 +34,7 @@ jobs:
         run: uv python install
 
       - name: Install dependencies
-        run: uv sync --group dev
+        run: uv sync --group dev --extra calib
 
       - name: Restore numba cache
         uses: actions/cache@v4

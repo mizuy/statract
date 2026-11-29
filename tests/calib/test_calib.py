@@ -1,0 +1,211 @@
+"""Tests for statract.calib on a three-state example with a known truth.
+
+States: 0 normal, 1 lesion, 2 cancer (absorbing, always seen). Rates: normal
+-> lesion ``lam``, lesion -> cancer ``mu`` (fixed). An exam finds a lesion
+with probability ``d`` and removes it. Everyone is cancer-free at age 60
+(after 10 years from an all-normal start), has exam 1 at 60 and exam 2 after
+``g`` = 1..5 years. ``y2 = 2`` means cancer before exam 2.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import polars as pl
+import pytest
+from scipy.linalg import expm
+from scipy.optimize import minimize
+from scipy.special import expit, logit
+
+jax = pytest.importorskip("jax")
+pytest.importorskip("numpyro")
+
+import jax.numpy as jnp
+
+from statract.calib import (
+    exam_matrices,
+    fit_mle,
+    fit_nuts,
+    forward_loglik,
+    generator,
+    pad_series,
+    transition,
+    unique_times,
+)
+
+MU, T0 = 0.01, 10.0
+EDGES = [(0, 1), (1, 2)]
+
+
+# ---------- closed-form reference (numpy) ----------
+def _p00(lam, t):
+    return np.exp(-lam * t)
+
+
+def _p01(lam, mu, t):
+    x = (lam - mu) * t
+    return lam * t * np.exp(-mu * t) * (-np.expm1(-x) / x)
+
+
+def _p11(mu, t):
+    return np.exp(-mu * t)
+
+
+def _loglik_closed(lam, d, y1, y2, g, mu=MU):
+    a, b = _p00(lam, T0), _p01(lam, mu, T0)
+    pi = b / (a + b)
+    pr1 = d * pi
+    q = (1 - y1) * pi * (1 - d) / (1 - pi * d)
+    les = (1 - q) * _p01(lam, mu, g) + q * _p11(mu, g)
+    can = 1 - (1 - q) * (_p00(lam, g) + _p01(lam, mu, g)) - q * _p11(mu, g)
+    f2 = d * les
+    l1 = y1 * np.log(pr1) + (1 - y1) * np.log(1 - pr1)
+    e1, e2 = (y2 == 1) * 1.0, (y2 == 2) * 1.0
+    return l1 + e1 * np.log(f2) + e2 * np.log(can) + (1 - e1 - e2) * np.log(1 - f2 - can)
+
+
+def _simulate(n=3000, lam=0.02, d=0.6, mu=MU, seed=10):
+    rng = np.random.default_rng(seed)
+    g = rng.integers(1, 6, n).astype(float)
+    a, b = _p00(lam, T0), _p01(lam, mu, T0)
+    les = rng.random(n) < b / (a + b)
+    y1 = les & (rng.random(n) < d)
+    les = les & ~y1
+    t_onset = np.where(les, 0.0, rng.exponential(1 / lam, n))
+    t_cancer = t_onset + rng.exponential(1 / mu, n)
+    cancer = t_cancer < g
+    found2 = (t_onset < g) & ~cancer & (rng.random(n) < d)
+    y2 = np.where(cancer, 2, found2.astype(int))
+    return y1.astype(int), y2, g
+
+
+# ---------- the same model with statract.calib ----------
+def _model_nll(data):
+    y1, y2, g = data
+    y = jnp.asarray(np.stack([y1, y2], axis=1))
+    gap_values, gap_index = unique_times(np.stack([np.zeros_like(g), g], axis=1))
+
+    def loglik(theta):
+        lam, d = jnp.exp(theta[0]), jax.nn.sigmoid(theta[1])
+        q = generator(3, EDGES, jnp.stack([lam, jnp.asarray(MU)]))
+        start = transition(q, T0)[0]
+        p0 = start.at[2].set(0.0)  # cancer-free at 60
+        trans = transition(q, gap_values)[gap_index]  # (N, 2, 3, 3); gap 0 gives the identity
+        em, rs = exam_matrices(3, {1: (d, 1)}, certain={2: 2})
+        return forward_loglik(p0, trans, em, y, reset=rs)
+
+    return loglik, lambda theta: -loglik(theta).sum()
+
+
+def test_generator_and_transition_match_scipy() -> None:
+    q = generator(3, EDGES, jnp.array([0.02, 0.01]))
+    np.testing.assert_allclose(np.asarray(q).sum(axis=1), 0.0, atol=1e-15)
+    ref = expm(np.asarray(q) * 7.5)
+    np.testing.assert_allclose(np.asarray(transition(q, 7.5)), ref, rtol=1e-12)
+    batch = transition(q, jnp.array([[1.0, 2.0], [3.0, 0.0]]))
+    assert batch.shape == (2, 2, 3, 3)
+    np.testing.assert_allclose(np.asarray(batch[1, 1]), np.eye(3), atol=1e-15)
+    np.testing.assert_allclose(np.asarray(batch[0, 1]), expm(np.asarray(q) * 2.0), rtol=1e-12)
+
+
+def test_unique_times() -> None:
+    t = np.array([[0.0, 2.0004], [2.0, 0.0]])
+    values, index = unique_times(t, decimals=3)
+    np.testing.assert_allclose(values, [0.0, 2.0])
+    np.testing.assert_array_equal(index, [[0, 1], [1, 0]])
+
+
+def test_exam_matrices() -> None:
+    em, rs = exam_matrices(3, {1: (0.6, 1)}, certain={2: 2})
+    np.testing.assert_allclose(np.asarray(em), [[1, 0, 0], [0.4, 0.6, 0], [0, 0, 1]])
+    np.testing.assert_allclose(np.asarray(rs[1]), [[1, 0, 0], [1, 0, 0], [0, 0, 1]])
+    np.testing.assert_allclose(np.asarray(rs[0]), np.eye(3))
+    with pytest.raises(ValueError):
+        exam_matrices(3, {1: (0.5, 0)})
+
+
+def test_forward_matches_closed_form() -> None:
+    data = _simulate(n=400, seed=3)
+    loglik, _ = _model_nll(data)
+    for lam, d in [(0.02, 0.6), (0.05, 0.3), (0.008, 0.9)]:
+        got = np.asarray(loglik(jnp.array([np.log(lam), logit(d)])))
+        np.testing.assert_allclose(got, _loglik_closed(lam, d, *data), rtol=1e-10)
+
+
+def test_mask_and_weight() -> None:
+    data = _simulate(n=50, seed=4)
+    loglik, _ = _model_nll(data)
+    theta = jnp.array([np.log(0.02), logit(0.6)])
+    full = np.asarray(loglik(theta))
+    y1, y2, g = data
+    lam, d = 0.02, 0.6
+    q = generator(3, EDGES, jnp.array([lam, MU]))
+    p0 = transition(q, T0)[0].at[2].set(0.0)
+    em, rs = exam_matrices(3, {1: (d, 1)}, certain={2: 2})
+    # Pad a third exam that must change nothing.
+    y = jnp.asarray(np.stack([y1, y2, np.full_like(y1, 7)], axis=1))
+    gap = jnp.asarray(np.stack([np.zeros_like(g), g, np.ones_like(g)], axis=1))
+    mask = np.ones(y.shape, dtype=bool)
+    mask[:, 2] = False
+    padded = forward_loglik(p0, transition(q, gap), em, y, reset=rs, mask=mask)
+    np.testing.assert_allclose(np.asarray(padded), full, rtol=1e-12)
+    # Weight 0 on exam 1 leaves only log P(y2 | y1).
+    w = np.ones(y.shape)
+    w[:, 0] = 0.0
+    part = forward_loglik(p0, transition(q, gap), em, y, reset=rs, mask=mask, weight=w)
+    l1 = np.asarray(forward_loglik(p0, transition(q, gap[:, :1]), em, y[:, :1], reset=rs))
+    np.testing.assert_allclose(np.asarray(part), full - l1, rtol=1e-10, atol=1e-12)
+
+
+def test_pad_series() -> None:
+    frame = pl.DataFrame(
+        {"pid": [2, 1, 2, 1, 1], "age": [61.0, 60.0, 60.0, 63.0, 66.5], "y": [1, 0, 0, 1, 2], "entry": [50.0] * 5}
+    )
+    out = pad_series(frame, id="pid", time="age", obs="y", entry="entry")
+    assert out["id"].tolist() == [1, 2]
+    np.testing.assert_array_equal(out["y"], [[0, 1, 2], [0, 1, 0]])
+    np.testing.assert_allclose(out["gap"], [[10.0, 3.0, 3.5], [10.0, 1.0, 0.0]])
+    np.testing.assert_array_equal(out["mask"], [[True, True, True], [True, True, False]])
+
+
+def test_fit_mle_matches_closed_form_fit() -> None:
+    data = _simulate()
+    _, nll = _model_nll(data)
+    start = [np.log(0.035), logit(0.35)]
+    res = fit_mle(nll, start, names=["log_lam", "logit_d"])
+    assert res.success
+
+    def ref_nll(th):
+        return -_loglik_closed(np.exp(th[0]), expit(th[1]), *data).sum()
+
+    ref = minimize(ref_nll, start, method="Nelder-Mead", options={"xatol": 1e-9, "fatol": 1e-10, "maxiter": 5000})
+    np.testing.assert_allclose(res.x, ref.x, atol=1e-5)
+    assert abs(res.nll - ref.fun) < 1e-6
+    # Hessian SE against a finite-difference Hessian of the closed form.
+    h, eps = np.zeros((2, 2)), 1e-4
+    for i in range(2):
+        for j in range(2):
+            ei, ej = np.eye(2)[i] * eps, np.eye(2)[j] * eps
+            h[i, j] = (
+                ref_nll(res.x + ei + ej) - ref_nll(res.x + ei - ej) - ref_nll(res.x - ei + ej) + ref_nll(res.x - ei - ej)
+            ) / (4 * eps * eps)
+    np.testing.assert_allclose(res.se, np.sqrt(np.diag(np.linalg.inv(h))), rtol=1e-3)
+    tab = res.table(transform={"log_lam": np.exp, "logit_d": expit})
+    lam_row = tab.filter(pl.col("name") == "log_lam").row(0, named=True)
+    d_row = tab.filter(pl.col("name") == "logit_d").row(0, named=True)
+    assert lam_row["lower"] < 0.02 < lam_row["upper"]
+    assert d_row["lower"] < 0.6 < d_row["upper"]
+
+
+def test_fit_nuts_agrees_with_mle() -> None:
+    data = _simulate()
+    _, nll = _model_nll(data)
+    mle = fit_mle(nll, [np.log(0.035), logit(0.35)], names=["log_lam", "logit_d"])
+    post = fit_nuts(nll, mle.x, names=mle.names, num_warmup=300, num_samples=400, num_chains=2, seed=1)
+    assert post.draws.shape == (2, 400, 2)
+    s = post.summary()
+    # Flat prior and n = 3000: posterior close to normal around the MLE.
+    np.testing.assert_allclose(s["mean"].to_numpy(), mle.x, atol=0.5 * mle.se.max())
+    np.testing.assert_allclose(s["sd"].to_numpy(), mle.se, rtol=0.25)
+    assert (s["r_hat"].to_numpy() < 1.05).all()
+    frame = post.to_frame(transform={"log_lam": np.exp, "logit_d": expit})
+    assert frame.height == 800 and set(frame.columns) == {"chain", "draw", "log_lam", "logit_d"}
