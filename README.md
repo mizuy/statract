@@ -19,6 +19,8 @@ Requires Python 3.13 or later. The package is not on PyPI, so install it from Gi
 pip install "git+https://github.com/mizuy/statract"
 # To also use the R bridge
 pip install "statract[r] @ git+https://github.com/mizuy/statract"
+# To also calibrate hidden multi-state models (JAX, NumPyro)
+pip install "statract[calib] @ git+https://github.com/mizuy/statract"
 ```
 
 ## Minimal example
@@ -46,7 +48,7 @@ cox_ph(frame, "Surv(time, event) ~ x")
 
 | Section | Contents |
 |------------|------|
-| [Guide](https://mizuy.github.io/statract/) | Choosing a method, Table One, Models, Figures, Cost-effectiveness |
+| [Guide](https://mizuy.github.io/statract/) | Choosing a method, Table One, Models, Figures, Cost-effectiveness, Calibration |
 | [Learn](https://mizuy.github.io/statract/learn/) | Statistics starting from clinical questions (causal inference, prediction, statistical modeling, survival analysis), in Japanese |
 | [Examples](https://mizuy.github.io/statract/examples/) | Full worked analyses on public data |
 | [Benchmarks](https://mizuy.github.io/statract/models/benchmarks/) | Speed, and numeric agreement with R |

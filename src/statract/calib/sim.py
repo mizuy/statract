@@ -72,6 +72,8 @@ def simulate_exams(
     dst = np.array([e[1] for e in edges])
     certain = dict(certain or {})
     reset = dict(reset or {})
+    if set(detect) & set(certain):
+        raise ValueError("a state cannot be in both detect and certain")
     rows: list[tuple[int, int, float, int, int]] = []
     now = entry.copy()
     alive = np.ones(n, dtype=bool)

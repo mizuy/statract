@@ -60,6 +60,7 @@ flowchart TD
 | 欠損を埋める | 何でも | 多重代入 | `impute_chained`、`pool` |
 | 分岐のルールを探す | 連続 | 条件付き推論木 | `conditional_tree` |
 | 費用対効果を出す | 費用・QALY | Markov、ICER | `statract.cea` |
+| 自然史モデルを較正する | 検査の系列（時点ごとの所見） | 隠れた多状態モデル、最尤推定、NUTS | `statract.calib` |
 
 ## 記述: Table 1
 
@@ -349,6 +350,12 @@ table = mi.pool(lambda d: fit_glm(d, "y ~ x + age", family="binomial"))
 cohort Markov で状態の推移を回し（`simulate_cohort_markov`）、ICER 表を作り（`calculate_icers`）、一元感度分析と確率的感度分析で頑健さを見ます。手順は [Cost-effectiveness](../cea/overview.md) です。
 
 例: [Markov モデルの費用対効果分析](../examples/cea_sicksicker.md)
+
+## 自然史モデルの較正
+
+**いつ**: 病気の状態（例：正常、腺腫、がん）は見えず、繰り返しの検査で見つかったものだけが分かるとき。遷移の率と検出の確率を推定したい（例：費用対効果モデルの入力として）。
+
+`generator`、`transition`（または `propagate`）、`exam_matrices`、`forward_loglik` で負の対数尤度を書き、`fit_mle`（正確な勾配、ヘッセ行列からの標準誤差）か `fit_nuts`（ベイズ）で推定します。先に `simulate_exams` で作ったデータで推定が真値を取り戻せるか確かめます。extra の `statract[calib]` が必要です。手順は [Calibration](../calib/overview.md) です。事後分布のサンプルは `statract.cea.run_psa` に渡せます。
 
 ## 次に読む
 
