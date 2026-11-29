@@ -46,8 +46,9 @@ class MleResult:
         x: Estimates on the working scale.
         nll: ``nll`` at ``x``.
         hessian: Hessian of ``nll`` at ``x``.
-        cov: Inverse Hessian (all ``nan`` if the Hessian is not positive
-            definite).
+        cov: Inverse Hessian. Rows and columns of parameters the loss does
+            not depend on are ``nan``; the rest is all ``nan`` if the Hessian
+            of the other parameters is not positive definite.
         se: Standard errors, ``sqrt(diag(cov))``.
         at_bound: ``True`` where an estimate sits at a bound (its ``se`` is
             not valid).
@@ -134,9 +135,10 @@ def fit_mle(
             only for the final estimate.
 
     Returns:
-        :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum; if
-        the Hessian is not positive definite, ``se`` is ``nan`` for the
-        whole fit.
+        :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum.
+        A parameter the loss does not depend on gets ``se`` ``nan`` and the
+        others still get theirs; if the Hessian of the others is not positive
+        definite, ``se`` is ``nan`` for the whole fit.
     """
     x0 = np.asarray(x0, dtype=float)
     k = x0.size
@@ -182,13 +184,7 @@ def fit_mle(
     hvp = compiled("hess", x, quiet=False)
     h = np.stack([np.asarray(hvp(jnp.asarray(x), jnp.asarray(e)), dtype=float) for e in np.eye(k)], axis=1)
     h = (h + h.T) / 2
-    try:
-        np.linalg.cholesky(h)
-        cov = np.linalg.inv(h)
-        se = np.sqrt(np.diag(cov))
-    except np.linalg.LinAlgError:
-        cov = np.full((k, k), np.nan)
-        se = np.full(k, np.nan)
+    cov, se = _inverse_hessian(h)
     at_bound = np.zeros(k, dtype=bool)
     if bounds is not None:
         for i, (lo, hi) in enumerate(bounds):
@@ -207,6 +203,31 @@ def fit_mle(
         nit=int(getattr(res, "nit", -1)),
         nfev=int(getattr(res, "nfev", -1)),
     )
+
+
+def _inverse_hessian(h: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Covariance and SE from the Hessian.
+
+    Parameters the loss does not depend on (a zero row and column) get ``nan``
+    and are left out, so the others still get standard errors. If what is left
+    is not positive definite, everything is ``nan``.
+    """
+    k = h.shape[0]
+    cov = np.full((k, k), np.nan)
+    se = np.full(k, np.nan)
+    scale = max(float(np.max(np.abs(h))), 1e-300)
+    keep = np.max(np.abs(h), axis=1) > 1e-12 * scale
+    if not keep.any():
+        return cov, se
+    sub = h[np.ix_(keep, keep)]
+    try:
+        np.linalg.cholesky(sub)
+    except np.linalg.LinAlgError:
+        return cov, se
+    c = np.linalg.inv(sub)
+    cov[np.ix_(keep, keep)] = c
+    se[keep] = np.sqrt(np.diag(c))
+    return cov, se
 
 
 def _hvp(f: Callable) -> Callable:
