@@ -649,13 +649,13 @@
     draw();
   };
 
-  // 最小二乗法（M.9）
+  // 最小 2 乗法（A6）
   W.lsq = host => {
-    const { ctrl, fig, out } = frame(host, "最小二乗法：多項式の次数を変えて当てはめる");
+    const { ctrl, fig, out } = frame(host, "最小 2 乗法：多項式の次数を変えて当てはめる");
     const deg = slider(ctrl, "次数", 0, 9, 1, 3, v => v.toFixed(0), draw);
     const xs = linspace(-1, 1, 14); seed = 7;
     const ys = xs.map(x => 0.3 + 0.8 * Math.tanh(1.6 * x) + 0.12 * randn());
-    const P = new Plot(fig, { xlim: [-1.1, 1.1], ylim: [-1, 1.6], xlabel: "パラメータ（設計点）", ylabel: "シミュレーションの出力" });
+    const P = new Plot(fig, { xlim: [-1.1, 1.1], ylim: [-1, 1.6], xlabel: "x", ylabel: "y" });
     function solve(A, y) {
       const n = A[0].length, M = Array.from({ length: n }, (_, i) => Array.from({ length: n + 1 }, (_, j) => j < n ? A.reduce((s, r) => s + r[i] * r[j], 0) : A.reduce((s, r, k) => s + r[i] * y[k], 0)));
       for (let i = 0; i < n; i++) { let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(M[k][i]) > Math.abs(M[p][i])) p = k; [M[i], M[p]] = [M[p], M[i]]; for (let k = 0; k < n; k++) if (k !== i) { const f = M[k][i] / M[i][i]; for (let j = i; j <= n; j++) M[k][j] -= f * M[i][j]; } }
@@ -666,7 +666,7 @@
       const f = x => beta.reduce((s, b, j) => s + b * x ** j, 0), gx = linspace(-1.1, 1.1, 300);
       P.line(gx, gx.map(f), { c: C[0] }); P.dots(xs, ys, { c: C[1], r: 4.5 });
       const rss = ys.reduce((s, y, i) => s + (y - f(xs[i])) ** 2, 0);
-      out.textContent = `係数 ${k + 1} 個、残差の 2 乗和 ${rss.toFixed(3)}。次数を上げると点には近づくが、点と点の間や端で暴れる（第 15 章の「範囲の端では外れやすい」）。`;
+      out.textContent = `係数 ${k + 1} 個、残差の 2 乗和 ${rss.toFixed(3)}。次数を上げると点には近づきますが、点と点の間や端で暴れます（臨床の本の第 9 章の過学習、シミュレーション本の第 15 章の「範囲の端では外れやすい」）。`;
     }
     draw();
   };

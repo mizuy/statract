@@ -141,15 +141,6 @@ nav:
           - 第 V 部 臨床でよく使う解析:
               - 16. 生存時間解析: learn/16_survival.md
               - 17. 診断の指標: learn/17_diagnostic-metrics.md
-          - 数学補:
-              - A1. 確率と確率変数: learn/math/A1_probability.md
-              - A2. オッズと対数: learn/math/A2_odds-log.md
-              - A3. 条件付き確率とベイズの定理: learn/math/A3_conditional-probability.md
-              - A4. 期待値と分散: learn/math/A4_expectation-variance.md
-              - A5. 微分と最大化: learn/math/A5_derivatives-maximization.md
-              - A6. ベクトルと行列: learn/math/A6_vectors-matrices.md
-              - A7. 確率分布: learn/math/A7_distributions.md
-              - A8. 情報量規準（AIC、WAIC）: learn/math/A8_information-criteria.md
           - 付録:
               - B. 報告ガイドライン: learn/B_reporting-guidelines.md
               - C. P 値の読み方と書き方: learn/C_p-value.md
@@ -183,6 +174,16 @@ nav:
               - 20. 報告: learn/sim/20_reporting.md
           - 数学補遺: learn/sim/math.md
           - 付録: learn/sim/appendix.md
+      - 共通の数学補:
+          - A1. 確率と確率変数: learn/math/A1_probability.md
+          - A2. オッズと対数: learn/math/A2_odds-log.md
+          - A3. 条件付き確率とベイズの定理: learn/math/A3_conditional-probability.md
+          - A4. 期待値と分散: learn/math/A4_expectation-variance.md
+          - A5. 微分と最大化: learn/math/A5_derivatives-maximization.md
+          - A6. ベクトルと行列: learn/math/A6_vectors-matrices.md
+          - A7. 確率分布: learn/math/A7_distributions.md
+          - A8. 情報理論と情報量規準: learn/math/A8_information-criteria.md
+          - A9. フィッシャー情報量とデルタ法: learn/math/A9_fisher-information.md
   - Examples:
       - Gallery: examples/index.md
       - Basic tests:

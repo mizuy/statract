@@ -1,8 +1,8 @@
 # A2. オッズと対数
 
-第 2 章のロジスティック回帰で使う道具を、高校数学から順にまとめます。確率と確率変数は [A1](A1_probability.md) で扱います。
+第 2 章のロジスティック回帰で使う道具を、高校数学から順にまとめます。後半の指数関数の近似とパラメータの変換は、[シミュレーション本](../sim/index.md)の第 2、7 章でも使います。確率と確率変数は [A1](A1_probability.md) で扱います。
 
-[← 目次](../index.md) · [第 2 章](../02_independent-risk-factor.md)
+[← 目次](../index.md) · [第 2 章](../02_independent-risk-factor.md) · [シミュレーション本 第 2 章](../sim/02_state-transition.md) · [第 7 章](../sim/07_mle-gradient.md)
 
 ## オッズ
 
@@ -94,6 +94,37 @@ $$
 $$
 
 $x$ の値によらず、オッズは $e^{\beta_1}$ 倍になります。これがオッズ比です。$x$ が 10 増えれば $e^{10 \beta_1} = (e^{\beta_1})^{10}$ 倍です。
+
+## 指数関数の級数と近似 {#series}
+
+$e^x$ は、無限に続く足し算（**級数**）でも書けます。
+
+$$
+e^{x} = 1 + x + \frac{x^2}{2!} + \frac{x^3}{3!} + \cdots
+$$
+
+$x$ が小さいときは、2 乗以降の項がとても小さいので $e^{x} \approx 1 + x$ です。率 $\lambda$ で起きる出来事が期間 $t$ のうちに起きる確率は $1 - e^{-\lambda t}$ ですが、$\lambda t$ が小さければ $\lambda t$ とほぼ同じになります。「確率 ≈ 率 × 期間」が成り立つのは、このためです（シミュレーション本の[第 2 章](../sim/02_state-transition.md)）。この級数の $x$ に行列を入れたものが、行列の指数関数です（シミュレーション本の[数学補遺](../sim/math.md)）。
+
+## パラメータを変換して動かす：log と logit {#transform}
+
+パラメータには範囲があります。率 $\lambda$ は正、確率 $d$ は 0 から 1 までです。最尤法の最適化やマルコフ連鎖モンテカルロ法（MCMC、第 14 章）は、どの向きにも自由に動ける数の上のほうが扱いやすいので、変換してから動かします。
+
+| 元の値 | 範囲 | 変換 | 変換した値の範囲 | 戻し方 |
+|---|---|---|---|---|
+| 率 $\lambda$ | 0–∞ | $\theta = \log\lambda$ | −∞–∞ | $\lambda = e^{\theta}$ |
+| 確率 $d$ | 0–1 | $\theta = \operatorname{logit} d$ | −∞–∞ | $d = 1/(1+e^{-\theta})$ |
+
+確率を戻す関数は、上のロジスティック関数です。**expit** とも呼びます。logit 0 は $d = 0.5$、logit 1 は $d \approx 0.73$、logit −1 は $d \approx 0.27$ です。
+
+戻す関数の微分は、デルタ法（[A9](A9_fisher-information.md#delta)）や自動微分で使います。
+
+$$
+\frac{d\lambda}{d\theta} = e^{\theta} = \lambda,
+\qquad
+\frac{dd}{d\theta} = d\,(1-d)
+$$
+
+<div class="w" data-w="logit"></div>
 
 ## 文献 {#references}
 

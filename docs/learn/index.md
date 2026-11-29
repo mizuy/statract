@@ -92,16 +92,19 @@
 
 ### 数学補
 
+数学補は、[シミュレーションモデルと較正](sim/index.md)の本と共通です。
+
 | 項 | 内容 |
 |----|------|
 | A1. [確率と確率変数](math/A1_probability.md) | 確率空間、確率変数、確率分布（全体） |
-| A2. [オッズと対数](math/A2_odds-log.md) | オッズ、オッズ比、指数と対数、ロジット。第 2 章で使う道具 |
-| A3. [条件付き確率とベイズの定理](math/A3_conditional-probability.md) | 条件付き独立、陽性的中率、ベイズ推論（第 II 部、第 10 章、第 14 章、第 17 章） |
-| A4. [期待値と分散](math/A4_expectation-variance.md) | 繰り返し期待値と g-formula、和の分散、標準誤差、1.96（全体） |
-| A5. [微分と最大化](math/A5_derivatives-maximization.md) | 頂上では傾きが 0、曲がり具合と標準誤差、ニュートン法（第 14 章） |
-| A6. [ベクトルと行列](math/A6_vectors-matrices.md) | 計画行列、情報行列と分散共分散行列、係数の組み合わせ、LOOCV の近道（第 9、14 章） |
-| A7. [確率分布](math/A7_distributions.md) | ベルヌーイと二項、Poisson（二項とのつながり）、負の二項（過分散）、正規、指数と Weibull、ベータ、ガンマ、分布の選び方（第 13、14、16、17 章） |
-| A8. [情報量規準（AIC、WAIC）](math/A8_information-criteria.md) | LOOCV の得点、AIC、WAIC と実効的なパラメータの数、正則なモデルと特異なモデル（第 9、11、14 章） |
+| A2. [オッズと対数](math/A2_odds-log.md) | オッズ、オッズ比、指数と対数、ロジット、指数関数の級数、パラメータの変換。第 2 章で使う道具 |
+| A3. [条件付き確率とベイズの定理](math/A3_conditional-probability.md) | 条件付き独立、陽性的中率、ベイズ推論、周辺化と求積（第 II 部、第 10 章、第 14 章、第 17 章） |
+| A4. [期待値と分散](math/A4_expectation-variance.md) | 繰り返し期待値と g-formula、和の分散、共分散と相関、標準誤差、モンテカルロ誤差、1.96（全体） |
+| A5. [微分と最大化](math/A5_derivatives-maximization.md) | 頂上では傾きが 0、曲がり具合と標準誤差、ニュートン法、勾配、テイラー展開、ヘッセ行列（第 14 章） |
+| A6. [ベクトルと行列](math/A6_vectors-matrices.md) | 行列の積、行列式、固有値、計画行列、最小 2 乗法と線形回帰、IRLS、情報行列と分散共分散行列、係数の組み合わせ、LOOCV の近道（第 9、13、14 章） |
+| A7. [確率分布](math/A7_distributions.md) | ベルヌーイと二項、Poisson（二項とのつながり）、負の二項（過分散）、正規、指数と Weibull、ベータ、ガンマ、対数正規、分布の選び方（第 13、14、16、17 章） |
+| A8. [情報理論と情報量規準](math/A8_information-criteria.md) | エントロピー、KL ダイバージェンス、lppd と逸脱度、LOOCV の得点、AIC、WAIC と実効的なパラメータの数、正則なモデルと特異なモデル（第 9、11、14 章） |
+| A9. [フィッシャー情報量とデルタ法](math/A9_fisher-information.md) | 観測と期待のフィッシャー情報量、曲がり具合から標準誤差が出る理由、1.92 の根拠、デルタ法（第 14 章） |
 
 ### 付録
 

@@ -1,8 +1,8 @@
 # A3. 条件付き確率とベイズの定理
 
-第 II 部の交換可能性、第 10 章と第 17 章の陽性的中率、第 14 章のベイズ推論で使う道具をまとめます。
+第 II 部の交換可能性、第 10 章と第 17 章の陽性的中率、第 14 章のベイズ推論で使う道具をまとめます。周辺化は、[シミュレーション本](../sim/index.md)の第 4、10、12 章で、見えない状態を扱うのに使います。
 
-[← 目次](../index.md) · [第 3 章](../03_causal-basics.md) · [第 10 章](../10_discrimination-calibration.md) · [第 14 章](../14_likelihood.md) · [第 17 章](../17_diagnostic-metrics.md)
+[← 目次](../index.md) · [第 3 章](../03_causal-basics.md) · [第 10 章](../10_discrimination-calibration.md) · [第 14 章](../14_likelihood.md) · [第 17 章](../17_diagnostic-metrics.md) · [シミュレーション本 第 4 章](../sim/04_hidden-states.md) · [第 10 章](../sim/10_likelihood-techniques.md) · [第 12 章](../sim/12_bayesian-calibration.md)
 
 ## 条件付き確率
 
@@ -83,6 +83,12 @@ $$
 
 - $P(\theta)$ が事前分布、$P(\text{データ} \mid \theta)$ が尤度、$P(\theta \mid \text{データ})$ が事後分布です。
 - 分母の $P(\text{データ})$ は $\theta$ によらないので、「事後分布 ∝ 尤度 × 事前分布」と書けます。
+- 対数をとると、$\log(\text{事後}) = \log(\text{尤度}) + \log(\text{事前}) + \text{定数}$ です。最尤法の対数尤度に、事前分布の項を足しただけです。
+- 分母は、$\theta$ について周辺化した（[下](#marginalization)）$\int P(\text{データ} \mid \theta)\,P(\theta)\,d\theta$ です。パラメータが多いとこの積分は計算できません。MCMC は、分母を知らなくても事後分布から値を引ける方法です（第 14 章、シミュレーション本の[第 12 章](../sim/12_bayesian-calibration.md)）。
+
+下の図は、出血の確率 $p$ の事前分布をベータ分布（[A7](A7_distributions.md#beta)）にしたときの、事前分布、尤度、事後分布です。
+
+<div class="w" data-w="bayes"></div>
 
 ## 全確率の公式
 
@@ -97,6 +103,24 @@ $$
 $$
 P(Y = 1) = \sum_x P(Y = 1 \mid X = x)\, P(X = x)
 $$
+
+## 周辺化：見えないものを足して消す {#marginalization}
+
+全確率の公式を一般にしたものです。見えない量 $z$ があるとき、見える量 $y$ だけの確率は、$z$ のとりうる値すべてについて足せば求まります。
+
+$$
+P(y) = \sum_{z} P(y \mid z)\, P(z)
+$$
+
+これを**周辺化**と呼びます。シミュレーション本の[第 4 章](../sim/04_hidden-states.md)では、$z$ が本当の病変の有無、$y$ が検査の所見です。隠れマルコフモデルの前向きアルゴリズム（同[第 10 章](../sim/10_likelihood-techniques.md)）は、この足し算を検査ごとに順に行っています。
+
+$z$ が連続な値（患者ごとのリスクの倍率 $u$ など）なら、足し算が積分になります。
+
+$$
+L_i(\theta) = \int_0^\infty L_i(\theta \mid u)\, f(u)\, du
+$$
+
+Poisson 分布の率がガンマ分布でばらつく場合、この積分は計算でき、負の二項分布になります（[A7](A7_distributions.md#negative-binomial)）。計算できない場合は、代表点 $u_r$ と重み $w_r$ を選んで $\sum_r w_r\, L_i(\theta \mid u_r)$ で近似します。これを**数値積分（求積）**と呼びます。ガウス・エルミート求積は、正規分布に対して少ない点で精度が出るように、点と重みを選んだものです。変量効果のモデル（第 15 章）の尤度も、この積分で書けます。
 
 ## 文献 {#references}
 
