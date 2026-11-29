@@ -8,6 +8,9 @@ ctmc
 hmm
     Exam matrices (detection, resection) and the forward log-likelihood of
     exam series.
+sim
+    Simulate exam series from known values, to check that a fit recovers
+    them.
 fit
     Maximum likelihood with exact gradients and Hessian standard errors, and
     Bayesian calibration with NUTS.
@@ -40,7 +43,8 @@ from statract.calib.ctmc import (
     unique_times,
 )
 from statract.calib.fit import MleResult, NutsResult, fit_mle, fit_nuts
-from statract.calib.hmm import exam_matrices, forward_loglik, pad_series
+from statract.calib.hmm import exam_matrices, forward_loglik, pad_series, split_gaps
+from statract.calib.sim import simulate_exams
 
 __all__ = [
     "MleResult",
@@ -52,6 +56,8 @@ __all__ = [
     "generator",
     "pad_series",
     "propagate",
+    "simulate_exams",
+    "split_gaps",
     "steps_for",
     "transition",
     "unique_times",

@@ -181,7 +181,8 @@ def propagate(
     return out
 
 
-def steps_for(rates, t=1.0, edges: Sequence[tuple[int, int]] | None = None, *, max_step_rate: float = 1.0,
+def steps_for(rates: np.ndarray, t: np.ndarray | float = 1.0, edges: Sequence[tuple[int, int]] | None = None, *,
+              max_step_rate: float = 1.0,
               max_steps: int = 64) -> int:
     """Number of equal steps for :func:`propagate` so that exit rate x step <= ``max_step_rate``.
 

@@ -255,6 +255,7 @@ nav:
       - Calibration:
           - ctmc: api/calib/ctmc.md
           - hmm: api/calib/hmm.md
+          - sim: api/calib/sim.md
           - fit: api/calib/fit.md
       - Report:
           - artifacts: api/report/artifacts.md
