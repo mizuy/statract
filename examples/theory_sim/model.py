@@ -206,21 +206,33 @@ def fit_calib(data, use2=True, start=START):
     return fit_mle(nll_closed(data, use2), start, names=NAMES)
 
 
-def log_prior(theta, d_prior=(2, 2)):
-    """第 12 章の弱い事前分布：log λ ~ 正規(log 0.02, 1)、d ~ Beta(a, b)。
+LAM_PRIOR = (np.log(0.01), 1.0)  # log λ の事前分布の中心と SD。中心は「文献ではおよそ年 1%」という想定で、真の値（0.02）ではない
+
+
+def log_prior(theta, d_prior=(2, 2), lam_prior=LAM_PRIOR):
+    """第 12 章の弱い事前分布：log λ ~ 正規(log 0.01, 1)、d ~ Beta(a, b)。
     (log λ, logit d) のスケールの密度にしてある（Beta を logit に直すと a log d + b log(1−d)）。"""
     import jax
     a, b = d_prior
-    return (-0.5 * (theta[0] - np.log(0.02)) ** 2
+    m, s = lam_prior
+    return (-0.5 * ((theta[0] - m) / s) ** 2
             + a * jax.nn.log_sigmoid(theta[1]) + b * jax.nn.log_sigmoid(-theta[1]))
 
 
-def nuts_calib(data, use2=True, d_prior=(2, 2), seed=0, num_chains=4, num_samples=1000, dense_mass=True):
+def prior_draws(n, seed=0, d_prior=(2, 2), lam_prior=LAM_PRIOR):
+    """事前分布から λ と d を引く（事前予測シミュレーション、第 12 章）。"""
+    rng = np.random.default_rng(seed)
+    m, s = lam_prior
+    return np.exp(rng.normal(m, s, n)), rng.beta(*d_prior, n)
+
+
+def nuts_calib(data, use2=True, d_prior=(2, 2), seed=0, num_chains=4, num_samples=1000, dense_mass=True,
+               lam_prior=LAM_PRIOR):
     """statract.calib.fit_nuts で事後分布の標本（NUTS）。返り値の .draws は [鎖, 標本, (log λ, logit d)]。
     曲がった谷（1 回目だけのとき）では dense_mass=False のほうがよく混ざる（第 12 章）。"""
     from statract.calib import fit_nuts
     r = fit_calib(data, use2)
-    return fit_nuts(nll_closed(data, use2), r.x, log_prior=lambda th: log_prior(th, d_prior),
+    return fit_nuts(nll_closed(data, use2), r.x, log_prior=lambda th: log_prior(th, d_prior, lam_prior),
                     names=NAMES, seed=seed, num_chains=num_chains, num_samples=num_samples, dense_mass=dense_mass)
 
 

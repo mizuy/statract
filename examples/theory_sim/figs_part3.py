@@ -13,7 +13,7 @@ from scipy.stats import beta as beta_dist
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from style import C, GREY, save  # noqa: E402
-from model import D, LAM, MU, START, fit_calib, hessian, loglik_i, nll, nll_closed, nll_forward, nuts_calib, probs, simulate, transition  # noqa: E402
+from model import D, LAM, MU, START, fit_calib, hessian, loglik_i, nll, nll_closed, nll_forward, nuts_calib, p00, p01, prev60, prior_draws, probs, simulate, transition  # noqa: E402
 
 DATA = simulate()
 y1, y2, g = DATA
@@ -159,6 +159,9 @@ def ch12(r_mle):
         for v, x in [("lam", lc), ("d", dc)]:
             print("ch12", nm, v, np.round(np.quantile(x.ravel(), [0.025, 0.5, 0.975]), 4))
     print("ch12 Beta(30,20) 95%", beta_dist(30, 20).ppf([0.025, 0.975]).round(3))
+    lp = prior_draws(20000, seed=4)
+    print("ch12 弱い事前分布 lam 95%", np.round(np.quantile(lp[0], [0.025, 0.975]), 4))
+    ch12_ridge(l1, d1, *lp)
 
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.2))
     ax = axes[0]
@@ -216,6 +219,72 @@ def ch12(r_mle):
     ax.legend(frameon=False, fontsize=9, loc="upper left")
     save(fig, "ch12_ppc.png")
     print("ch12 PPC 帯に入った", nin, "/", ntot)
+
+
+# ---- 12 章：事前予測シミュレーション ----
+def cancer85(lam, mu=MU):
+    """検査なしで、50 歳の正常から 85 歳までにがんになる割合。"""
+    return 1 - p00(lam, 35.0) - p01(lam, mu, 35.0)
+
+
+TIGHT = (np.log(0.01), 0.7)   # 臨床の知識で上の裾を狭めた事前分布
+
+
+def ch12_prior():
+    q = lambda x: np.round(np.quantile(x, [0.025, 0.5, 0.975]), 3)
+    rows = []
+    for nm, lp in [("弱い事前分布 SD 1", None), ("狭めた事前分布 SD 0.7", TIGHT)]:
+        lam, d = prior_draws(20000, seed=4, **({} if lp is None else {"lam_prior": lp}))
+        pi, c85 = prev60(lam), cancer85(lam)
+        print("ch12 事前予測", nm, "lam", q(lam), "60歳の有病率", q(pi), "1回目の発見", q(d * pi), "85歳までのがん", q(c85))
+        rows.append((nm, pi, c85))
+    obs = y1.mean()
+    print("ch12 観測の 1 回目の発見割合", round(obs, 4), "真の 60 歳有病率", round(prev60(LAM), 4), "真の 85 歳がん", round(cancer85(LAM), 4))
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8))
+    for ax, k, xl, tv in [(axes[0], 1, "60 歳で病変がある割合（%）", prev60(LAM)), (axes[1], 2, "検査なしで 85 歳までにがんになる割合（%）", cancer85(LAM))]:
+        bins = np.linspace(0, 70 if k == 1 else 35, 50)
+        for (nm, pi, c85), col in zip(rows, [GREY, C[0]]):
+            ax.hist((pi if k == 1 else c85) * 100, bins=bins, density=True, color=col, alpha=0.55, label=nm)
+        ax.axvline(tv * 100, color="k", lw=1, ls=":")
+        ax.set_xlabel(xl); ax.set_yticks([])
+    axes[0].set_title("事前分布が言っている 60 歳の有病率", fontsize=10.5)
+    axes[1].set_title("事前分布が言っている 85 歳までのがん", fontsize=10.5)
+    axes[0].legend(frameon=False, fontsize=9)
+    save(fig, "ch12_prior_pred.png")
+    # 狭めた事前分布でも、2 回の検査のデータなら事後はほとんど変わらない
+    rt = nuts_calib(DATA, seed=5, lam_prior=TIGHT)
+    lt, dt = draws(rt)
+    print("ch12 狭めた事前分布の事後 lam", q(lt.ravel()), "d", q(dt.ravel()), "発散", rt.divergences)
+
+
+# ---- 12 章：1 回目だけでも、組み合わせ d·π(λ) は決まる ----
+def ch12_ridge(l1, d1, lp, dp):
+    lam, d = l1.ravel(), d1.ravel()
+    p1 = d * prev60(lam)
+    q = lambda x: np.round(np.quantile(x, [0.025, 0.5, 0.975]), 4)
+    print("ch12 1 回目だけ p1", q(p1), "lam", q(lam), "d", q(d))
+    # 95% 区間の幅を中央値で割った「相対的な幅」
+    rel = lambda x: (np.quantile(x, 0.975) - np.quantile(x, 0.025)) / np.median(x)
+    print("ch12 相対幅 lam", round(rel(lam), 2), "d", round(rel(d), 2), "p1", round(rel(p1), 3))
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+    ax = axes[0]
+    ax.plot(lam, d, ".", color=C[0], ms=2, alpha=0.25, label="事後分布の標本（1 回目だけ）")
+    ll = np.exp(np.linspace(np.log(0.008), np.log(0.12), 200))
+    dd = np.median(p1) / prev60(ll)
+    ax.plot(ll, np.where(dd <= 1, dd, np.nan), color=C[1], lw=1.8, label="d·π(λ) = 観測の発見割合 の曲線")
+    ax.plot(LAM, D, "*", color="k", ms=12, label="真の値")
+    ax.set_xscale("log"); ax.set_ylim(0, 1)
+    ax.set_xlabel("λ（対数目盛）"); ax.set_ylabel("d")
+    ax.set_title("λ と d は別々には決まらず、曲線に沿って広がる", fontsize=10.5)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper right")
+    ax = axes[1]
+    bins = np.linspace(0, 3, 60)
+    for x, col, nm in [(lam, GREY, "λ"), (d, C[2], "d"), (p1, C[0], "d·π(λ)（1 回目で見つかる割合）")]:
+        ax.hist(x / np.median(x), bins=bins, density=True, color=col, alpha=0.55, label=nm)
+    ax.set_xlabel("中央値に対する比"); ax.set_yticks([])
+    ax.set_title("組み合わせ d·π(λ) だけは鋭く決まる", fontsize=10.5)
+    ax.legend(frameon=False, fontsize=9)
+    save(fig, "ch12_ridge.png")
 
 
 # ---- 12 章：ランダムウォークと HMC（例の事後分布の上で） ----
@@ -276,4 +345,5 @@ if __name__ == "__main__":
     ch10(); ch11_graph()
     r = ch11()
     ch12_walk(r)
+    ch12_prior()
     ch12(r)
