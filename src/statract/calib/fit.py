@@ -11,8 +11,9 @@ Work on an unconstrained scale (log rates, logit probabilities). Bounds in
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -90,6 +91,7 @@ def fit_mle(
     bounds: Sequence[tuple[float | None, float | None]] | None = None,
     method: str = "L-BFGS-B",
     options: dict | None = None,
+    static: Callable[[np.ndarray], Hashable] | None = None,
 ) -> MleResult:
     """Minimize ``nll`` with exact gradients; standard errors from the Hessian.
 
@@ -105,6 +107,12 @@ def fit_mle(
             and SciPy's default can stop where the gradient is still clearly
             non-zero (a small error, but it shows in comparisons and in the
             Hessian).
+        static: Optional. A host-side function of ``x`` returning a hashable
+            setting (for example the ``steps`` of :func:`~statract.calib.propagate`,
+            from :func:`~statract.calib.steps_for`). ``nll`` is then called as
+            ``nll(x, static(x))`` and compiled once per distinct value. Use it
+            when a structural choice depends on the parameters; a run-time
+            switch inside ``jit`` makes gradients much slower.
 
     Returns:
         :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum; if
@@ -114,10 +122,17 @@ def fit_mle(
     x0 = np.asarray(x0, dtype=float)
     k = x0.size
     labels = _names(names, k)
-    vg = jax.jit(jax.value_and_grad(nll))
+    cache: dict = {}
+
+    def compiled(kind: str, x: np.ndarray):
+        s = None if static is None else static(x)
+        if (kind, s) not in cache:
+            f = nll if static is None else partial(_call_static, nll, s)
+            cache[kind, s] = jax.jit(jax.value_and_grad(f) if kind == "vg" else jax.hessian(f))
+        return cache[kind, s]
 
     def fun(x: np.ndarray) -> tuple[float, np.ndarray]:
-        v, g = vg(jnp.asarray(x))
+        v, g = compiled("vg", x)(jnp.asarray(x))
         v = float(v)
         if not np.isfinite(v):
             return np.inf, np.zeros(k)
@@ -127,7 +142,7 @@ def fit_mle(
         options = {"ftol": 1e-14, "gtol": 1e-8, "maxiter": 2000} if method.upper() == "L-BFGS-B" else {}
     res = minimize(fun, x0, jac=True, method=method, bounds=bounds, options=options)
     x = np.asarray(res.x, dtype=float)
-    h = np.asarray(jax.jit(jax.hessian(nll))(jnp.asarray(x)), dtype=float)
+    h = np.asarray(compiled("hess", x)(jnp.asarray(x)), dtype=float)
     h = (h + h.T) / 2
     try:
         np.linalg.cholesky(h)
@@ -154,6 +169,10 @@ def fit_mle(
         nit=int(getattr(res, "nit", -1)),
         nfev=int(getattr(res, "nfev", -1)),
     )
+
+
+def _call_static(nll: Callable, s: Hashable, x: jax.Array) -> jax.Array:
+    return nll(x, s)
 
 
 @dataclass(frozen=True)

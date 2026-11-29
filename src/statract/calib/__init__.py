@@ -32,7 +32,13 @@ except ImportError as exc:  # pragma: no cover - depends on the environment
 
 jax.config.update("jax_enable_x64", True)
 
-from statract.calib.ctmc import generator, propagate, transition, unique_times
+from statract.calib.ctmc import (
+    generator,
+    propagate,
+    steps_for,
+    transition,
+    unique_times,
+)
 from statract.calib.fit import MleResult, NutsResult, fit_mle, fit_nuts
 from statract.calib.hmm import exam_matrices, forward_loglik, pad_series
 
@@ -46,6 +52,7 @@ __all__ = [
     "generator",
     "pad_series",
     "propagate",
+    "steps_for",
     "transition",
     "unique_times",
 ]

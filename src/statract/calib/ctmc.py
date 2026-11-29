@@ -6,6 +6,7 @@ rates.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 import jax
@@ -128,8 +129,6 @@ def propagate(
     *,
     order: int = 18,
     steps: int = 1,
-    max_step_rate: float | None = None,
-    max_steps: int = 32,
 ) -> jax.Array:
     """Move distributions forward: ``p @ exp(Q t)`` without forming ``exp(Q t)``.
 
@@ -148,14 +147,11 @@ def propagate(
             times ``t`` is at most about 1 (error below ``1 / (order + 1)!``).
             For larger rates, raise ``steps``.
         steps: Split ``t`` into this many equal steps (static). Each step
-            needs rate x ``t / steps`` of at most about 1.
-        max_step_rate: Adaptive splitting. If given, the number of steps is
-            chosen at run time as ``ceil(largest exit rate x t /
-            max_step_rate)`` over the whole batch (at most ``max_steps``), so
-            ordinary inputs take one step and only batches with a large rate
-            pay for more. ``steps`` must then be 1. With ``max_step_rate``
-            1.0, ``order`` 14 keeps the error per step below 1e-12.
-        max_steps: Upper bound for adaptive splitting (static).
+            needs rate x ``t / steps`` of at most about 1; with that bound
+            ``order`` 14 keeps the error per step below 1e-12. When the rates
+            depend on parameters, pick ``steps`` outside ``jit`` with
+            :func:`steps_for` and compile once per value (a run-time switch
+            inside ``jit`` makes reverse-mode keep both branches and is slow).
 
     Returns:
         ``(..., S)``.
@@ -178,24 +174,31 @@ def propagate(
         return out
 
     cols = [jnp.broadcast_to(p[..., i], rate[0].shape) for i in range(n_states)]
-    if max_step_rate is not None:
-        if steps != 1:
-            raise ValueError("use either steps or max_step_rate")
-        exit_rate = [jnp.zeros_like(rate[0]) for _ in range(n_states)]
-        for e, (a_, _) in enumerate(edges):
-            exit_rate[a_] = exit_rate[a_] + rate[e]
-        biggest = jnp.max(jnp.stack([jnp.max(jnp.abs(v)) for v in exit_rate]))
-        n = jnp.clip(jnp.ceil(biggest / max_step_rate), 1, max_steps)
-        rate = [r / n for r in rate]
-
-        def body(c, i):
-            c = jax.lax.cond(i < n, lambda c: jnp.stack(one(list(jnp.moveaxis(c, -1, 0))), axis=-1), lambda c: c, c)
-            return c, None
-
-        out, _ = jax.lax.scan(body, jnp.stack(cols, axis=-1), jnp.arange(max_steps))
-        return out
     if steps == 1:
         return jnp.stack(one(cols), axis=-1)
     out = jax.lax.fori_loop(0, steps, lambda _, c: jnp.stack(one(list(jnp.moveaxis(c, -1, 0))), axis=-1),
                             jnp.stack(cols, axis=-1))
     return out
+
+
+def steps_for(rates, t=1.0, edges: Sequence[tuple[int, int]] | None = None, *, max_step_rate: float = 1.0,
+              max_steps: int = 64) -> int:
+    """Number of equal steps for :func:`propagate` so that exit rate x step <= ``max_step_rate``.
+
+    Runs on the host (call it outside ``jit``). Returns a power of two, so a
+    jitted function keyed on ``steps`` compiles only a few times.
+
+    Args:
+        rates: Rates ``(..., E)``.
+        t: Elapsed time, broadcasting with the batch shape.
+        edges: ``(from, to)`` pairs. If given, rates leaving the same state are
+            summed; otherwise each rate is taken alone.
+        max_step_rate: Largest allowed rate x step.
+        max_steps: Upper bound.
+    """
+    a = np.asarray(rates, dtype=float) * np.asarray(t, dtype=float)[..., None]
+    if edges is not None:
+        src = np.array([e[0] for e in edges])
+        a = np.stack([a[..., src == s].sum(axis=-1) for s in np.unique(src)], axis=-1)
+    n = max(1.0, float(np.max(np.abs(a))) / max_step_rate) if a.size else 1.0
+    return int(min(max_steps, 2 ** math.ceil(math.log2(n))))

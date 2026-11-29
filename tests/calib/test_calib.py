@@ -29,6 +29,7 @@ from statract.calib import (
     generator,
     pad_series,
     propagate,
+    steps_for,
     transition,
     unique_times,
 )
@@ -122,12 +123,14 @@ def test_transition_methods_and_propagate() -> None:
     p = jnp.asarray(rng.dirichlet(np.ones(7), 50))
     ref = jnp.einsum("bs,bst->bt", p, transition(q, 0.8, method="pade"))
     np.testing.assert_allclose(np.asarray(propagate(p, 7, edges, rates, 0.8)), np.asarray(ref), atol=1e-14)
-    # Large rates: adaptive splitting stays accurate, and its gradient is finite.
+    # Large rates: split into steps_for(...) steps; accurate, and the gradient is finite.
     big_rates = rates.at[3, 0].set(25.0).at[7, 2].set(4.6)
     ref = jnp.einsum("bs,bst->bt", p, transition(generator(7, edges, big_rates), 1.0, method="pade"))
-    got = propagate(p, 7, edges, big_rates, 1.0, order=14, max_step_rate=1.0)
+    n = steps_for(big_rates, 1.0, edges)
+    assert n == 32 and steps_for(rates, 1.0, edges) == 1
+    got = propagate(p, 7, edges, big_rates, 1.0, order=14, steps=n)
     np.testing.assert_allclose(np.asarray(got), np.asarray(ref), atol=1e-12)
-    g = jax.grad(lambda r: propagate(p, 7, edges, r, 1.0, order=14, max_step_rate=1.0)[:, 3].sum())(big_rates)
+    g = jax.grad(lambda r: propagate(p, 7, edges, r, 1.0, order=14, steps=n)[:, 3].sum())(big_rates)
     assert np.isfinite(np.asarray(g)).all()
 
 
@@ -255,3 +258,16 @@ def test_fit_nuts_agrees_with_mle() -> None:
     assert (s["r_hat"].to_numpy() < 1.05).all()
     frame = post.to_frame(transform={"log_lam": np.exp, "logit_d": expit})
     assert frame.height == 800 and set(frame.columns) == {"chain", "draw", "log_lam", "logit_d"}
+
+
+def test_fit_mle_static() -> None:
+    """``static`` picks a setting on the host; each value compiles once and the fit is the same."""
+    seen = []
+
+    def nll(x, s):
+        seen.append(s)  # runs only while tracing
+        return jnp.sum((x - 1.0) ** 2) * s
+
+    res = fit_mle(nll, [3.0, -2.0], static=lambda x: 2 if np.max(np.abs(x)) > 2 else 1)
+    np.testing.assert_allclose(res.x, [1.0, 1.0], atol=1e-6)
+    assert set(seen) == {1, 2}
