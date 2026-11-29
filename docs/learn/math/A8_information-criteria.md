@@ -136,4 +136,4 @@ WAIC のほかに、事後分布から LOOCV を直接近似する PSIS-LOO（Pa
 ::: {#refs}
 :::
 
-**次へ：**[付録 B 報告ガイドライン](../B_reporting-guidelines.md)
+**次へ：**[数学補 A9 フィッシャー情報量とデルタ法](A9_fisher-information.md)

@@ -10,7 +10,7 @@
 
 ## 前に読んでおくとよい章
 
-尤度、最尤推定、ベイズの考え方は、[臨床の問いから始める統計](../index.md) の [第 14 章](../14_likelihood.md) でも扱っています。行列は [A6](../math/A6_vectors-matrices.md)、確率分布は [A7](../math/A7_distributions.md) を見てください。この本の数学は [数学補遺](math.md) にまとめてあります。
+尤度、最尤推定、ベイズの考え方は、[臨床の問いから始める統計](../index.md) の [第 14 章](../14_likelihood.md) でも扱っています。数学の道具のうち、臨床統計の本と共通のもの（確率分布、行列、微分、フィッシャー情報量など）は Learn の[共通の数学補](../math/A1_probability.md)に、この本だけで使うもの（行列の指数関数、自動微分、MCMC など）は[数学補遺](math.md)にまとめてあります。
 
 ## 目次
 
@@ -21,7 +21,7 @@
 | 第 III 部　尤度が書けるとき | [10. 尤度を書く技法](10_likelihood-techniques.md)、[11. JAX と statract.calib での実装](11_jax-calib.md)、[12. ベイズ較正](12_bayesian-calibration.md) |
 | 第 IV 部　尤度が書けないとき | [13. 較正の目標と距離](13_targets-distance.md)、[14. 乱数の固定と、勾配を使わない探索](14_fixed-random-search.md)、[15. 代理モデル](15_surrogate.md)、[16. ABC と IMABC](16_abc.md)、[17. 書ける部分を切り出す設計](17_design.md) |
 | 第 V 部　確かめて使う | [18. 当てはまりの確認](18_fit-checks.md)、[19. 不確かさを CEA へ](19_uncertainty-cea.md)、[20. 報告](20_reporting.md) |
-| 補遺 | [数学補遺](math.md)、[付録（用語集、環境、コード）](appendix.md) |
+| 補遺 | [数学補遺（この本だけで使う道具）](math.md)、[共通の数学補](../math/A1_probability.md)、[付録（用語集、環境、コード）](appendix.md) |
 
 ## コード
 

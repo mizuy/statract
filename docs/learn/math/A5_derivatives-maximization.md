@@ -1,8 +1,8 @@
 # A5. 微分と最大化
 
-第 14 章の最尤法、標準誤差、ニュートン法で使う道具をまとめます。
+第 14 章の最尤法、標準誤差、ニュートン法で使う道具をまとめます。勾配、テイラー展開、ヘッセ行列は、[シミュレーション本](../sim/index.md)の第 7、8 章でも使います。
 
-[← 目次](../index.md) · [第 14 章](../14_likelihood.md)
+[← 目次](../index.md) · [第 14 章](../14_likelihood.md) · [シミュレーション本 第 7 章](../sim/07_mle-gradient.md) · [第 8 章](../sim/08_uncertainty.md)
 
 ## 微分は傾き
 
@@ -115,6 +115,50 @@ $$
 
 - 頂上では、すべての係数の偏微分が 0 になります。偏微分を並べたものを**スコア**（または勾配）と呼びます。第 14 章のスコア検定は、係数 = 0 の場所でのスコアの大きさを見ています。
 - 2 階の偏微分を並べると行列になります。これが第 14 章の**情報行列**（の符号を変えたもの）で、その逆行列から標準誤差が出ます。行列は [A6](A6_vectors-matrices.md) で扱います。
+
+## 勾配 {#gradient}
+
+偏微分を並べたベクトルを**勾配**と呼び、$\nabla f$（$\nabla$ は「ナブラ」）と書きます。
+
+$$
+\nabla f = \left(\frac{\partial f}{\partial \theta_1}, \frac{\partial f}{\partial \theta_2}, \dots\right)
+$$
+
+例えば $f(\theta_1, \theta_2) = \theta_1^2 + 3\theta_1\theta_2$ なら、$\partial f/\partial\theta_1 = 2\theta_1 + 3\theta_2$、$\partial f/\partial\theta_2 = 3\theta_1$ です。ほかの変数を定数と見なして、普通に微分します。
+
+地形にたとえると、勾配は一番急に登る向きを指し、その長さが坂の急さを表します。負の対数尤度を小さくするには、勾配の**反対向き**に進みます（勾配降下法）。谷底では、どの向きにも傾きがないので $\nabla f = 0$ です。
+
+<div class="w" data-w="nll2d" data-mode="grad"></div>
+
+上の図は、シミュレーション本の例（病変ができる率 $\lambda$ と検査の発見能 $d$）の負の対数尤度の地形です。
+
+## 2 次の近似（テイラー展開） {#taylor}
+
+曲線を接線（1 次式）で近似するのに、2 次の項まで足すと、もっとよく合います。これを、**テイラー展開**を 2 次で打ち切った近似と呼びます。
+
+$$
+f(\theta) \approx f(\theta_0) + f'(\theta_0)(\theta - \theta_0) + \frac12 f''(\theta_0)(\theta - \theta_0)^2
+$$
+
+$e^x$ の級数（[A2](A2_odds-log.md#series)）は、これを 0 のまわりで無限に続けたものです。
+
+頂上（または谷底）$\hat\theta$ では傾きが 0 なので、1 次の項が消え、そのまわりは放物線で近似できます。ニュートン法は、この放物線の頂上へ跳ぶ方法でした。第 14 章で「標準誤差 = 曲がり具合の平方根の逆数」としたのも、この放物線を正規分布と見なしているからです（[A9](A9_fisher-information.md)）。
+
+<div class="w" data-w="taylor"></div>
+
+## ヘッセ行列 {#hessian}
+
+パラメータが 2 つ以上なら、2 階の偏微分が組み合わせの数だけ出てきます。これを並べた行列が**ヘッセ行列** $H$ です。
+
+$$
+H_{jk} = \frac{\partial^2 f}{\partial\theta_j\,\partial\theta_k},
+\qquad
+f(\theta) \approx f(\hat\theta) + \frac12 (\theta - \hat\theta)^{\top} H\, (\theta - \hat\theta)
+$$
+
+谷底のまわりの地形は、$H$ で決まるお椀の形になります。お椀の向きと細長さは、$H$ の固有値と固有ベクトル（[A6](A6_vectors-matrices.md#eigen)）で読めます。負の対数尤度のヘッセ行列が、情報行列です（[A6](A6_vectors-matrices.md#information)、[A9](A9_fisher-information.md)）。
+
+<div class="w" data-w="nll2d" data-mode="ellipse"></div>
 
 ## 文献 {#references}
 
