@@ -25,6 +25,10 @@ r = [
     "rpy2>=3.6.4",
     "rpy2-arrow>=0.1.3",
 ]
+calib = [
+    "jax>=0.7.0",
+    "numpyro>=0.18.0",
+]
 gpboost = [
     "gpboost>=1.6.4.2",
     "pandas>=2.2.0",
