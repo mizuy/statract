@@ -2,7 +2,7 @@
 
 **この章で学ぶこと**：事前分布と事後分布。MCMC で事後分布の標本を集める方法。NUTS。事前分布が結果の尺度で何を言っているかを確かめる方法（事前予測シミュレーション）。データで決まらない部分を事前分布が補うこと。決まらないパラメータでも、組み合わせは決まること。事後予測チェック。
 
-**数学の補足**：共通の数学補の [A7](../math/A7_distributions.md#beta)（ベータ、対数正規）、[A4](../math/A4_expectation-variance.md#covariance)（多変量正規）、[A3](../math/A3_conditional-probability.md#bayes-inference)（ベイズの定理）、この本の[数学補遺](math.md#m5) の M.5（MCMC の仕組み）。
+**数学の補足**：共通の数学補の [A7](../math/A7_distributions.md#beta)（ベータ、対数正規）、[A4](../math/A4_expectation-variance.md#covariance)（多変量正規）、[A3](../math/A3_conditional-probability.md#bayes-inference)（ベイズの定理）、この本の[数学補遺](math.md#m4) の M.4（MCMC の仕組み）。
 
 ## 12.1 考え方
 
