@@ -146,4 +146,4 @@ $k$ は**形**のパラメータです。$k = 1$ なら指数分布で、$k < 1$
 ::: {#refs}
 :::
 
-**次へ：**[数学補 A8 情報量規準（AIC、WAIC）](A8_information-criteria.md)
+**次へ：**[数学補 A8 情報理論と情報量規準](A8_information-criteria.md)

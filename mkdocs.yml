@@ -149,7 +149,7 @@ nav:
               - A5. 微分と最大化: learn/math/A5_derivatives-maximization.md
               - A6. ベクトルと行列: learn/math/A6_vectors-matrices.md
               - A7. 確率分布: learn/math/A7_distributions.md
-              - A8. 情報量規準（AIC、WAIC）: learn/math/A8_information-criteria.md
+              - A8. 情報理論と情報量規準: learn/math/A8_information-criteria.md
           - 付録:
               - B. 報告ガイドライン: learn/B_reporting-guidelines.md
               - C. P 値の読み方と書き方: learn/C_p-value.md

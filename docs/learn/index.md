@@ -101,7 +101,7 @@
 | A5. [微分と最大化](math/A5_derivatives-maximization.md) | 頂上では傾きが 0、曲がり具合と標準誤差、ニュートン法（第 14 章） |
 | A6. [ベクトルと行列](math/A6_vectors-matrices.md) | 計画行列、情報行列と分散共分散行列、係数の組み合わせ、LOOCV の近道（第 9、14 章） |
 | A7. [確率分布](math/A7_distributions.md) | ベルヌーイと二項、Poisson（二項とのつながり）、負の二項（過分散）、正規、指数と Weibull、ベータ、ガンマ、分布の選び方（第 13、14、16、17 章） |
-| A8. [情報量規準（AIC、WAIC）](math/A8_information-criteria.md) | LOOCV の得点、AIC、WAIC と実効的なパラメータの数、正則なモデルと特異なモデル（第 9、11、14 章） |
+| A8. [情報理論と情報量規準](math/A8_information-criteria.md) | エントロピー、KL ダイバージェンス、lppd と逸脱度、LOOCV の得点、AIC、WAIC と実効的なパラメータの数、正則なモデルと特異なモデル（第 9、11、14 章） |
 
 ### 付録
 
