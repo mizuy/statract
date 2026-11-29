@@ -27,6 +27,7 @@ theme:
 extra_css:
   - stylesheets/extra.css
   - javascripts/vendor/katex/katex.min.css
+  - stylesheets/sim-widgets.css
 
 extra_javascript:
   - javascripts/vendor/katex/katex.min.js
@@ -49,6 +50,7 @@ extra_javascript:
   - javascripts/theory/ch16.js
   - javascripts/theory/math.js
   - javascripts/theory/appD.js
+  - javascripts/sim-widgets.js
 
 hooks:
   - tools/mkdocs_hooks.py
@@ -152,6 +154,35 @@ nav:
           - B. 報告ガイドライン: learn/B_reporting-guidelines.md
           - C. P 値の読み方と書き方: learn/C_p-value.md
           - D. 解析のためのデータの準備: learn/D_tidy-data.md
+      - シミュレーションモデルと較正:
+          - はじめに: learn/sim/index.md
+          - 第 I 部 モデルを作る:
+              - 1. なぜシミュレーションモデルか: learn/sim/01_why-simulation.md
+              - 2. 状態遷移モデルの基本: learn/sim/02_state-transition.md
+              - 3. コホートモデルとマイクロシミュレーション: learn/sim/03_cohort-microsim.md
+              - 4. 見えない状態と観測: learn/sim/04_hidden-states.md
+          - 第 II 部 パラメータを決める:
+              - 5. パラメータの出どころ: learn/sim/05_parameter-sources.md
+              - 6. 尤度: learn/sim/06_likelihood.md
+              - 7. 最尤推定と勾配: learn/sim/07_mle-gradient.md
+              - 8. 不確かさ: learn/sim/08_uncertainty.md
+              - 9. 識別: learn/sim/09_identifiability.md
+          - 第 III 部 尤度が書けるとき:
+              - 10. 尤度を書く技法: learn/sim/10_likelihood-techniques.md
+              - 11. JAX と statract.calib での実装: learn/sim/11_jax-calib.md
+              - 12. ベイズ較正: learn/sim/12_bayesian-calibration.md
+          - 第 IV 部 尤度が書けないとき:
+              - 13. 較正の目標と距離: learn/sim/13_targets-distance.md
+              - 14. 乱数の固定と、勾配を使わない探索: learn/sim/14_fixed-random-search.md
+              - 15. 代理モデル: learn/sim/15_surrogate.md
+              - 16. ABC と IMABC: learn/sim/16_abc.md
+              - 17. 書ける部分を切り出す設計: learn/sim/17_design.md
+          - 第 V 部 確かめて使う:
+              - 18. 当てはまりの確認: learn/sim/18_fit-checks.md
+              - 19. 不確かさを CEA へ: learn/sim/19_uncertainty-cea.md
+              - 20. 報告: learn/sim/20_reporting.md
+          - 数学補遺: learn/sim/math.md
+          - 付録: learn/sim/appendix.md
   - Examples:
       - Gallery: examples/index.md
       - Basic tests:
