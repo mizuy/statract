@@ -7,6 +7,14 @@ tasks:
     cmds:
       - bash scripts/cloud-install-r.sh
 
+  perf:calib:
+    desc: Compare statract.calib speed of this tree against origin/main on this machine (`task perf:calib -- --only forward_scan_grad` for some)
+    cmds:
+      - rm -rf /tmp/statract-perf-base && git worktree prune
+      - git worktree add --detach /tmp/statract-perf-base origin/main
+      - defer: git worktree remove --force /tmp/statract-perf-base
+      - uv run python bench/perf/calib_perf.py compare --base /tmp/statract-perf-base/src --head src {{.CLI_ARGS}}
+
   r-oracle:
     desc: Regenerate R oracle fixtures, show the diff, and run their tests (`task r-oracle -- ordinal gamm4` for some)
     cmds:
