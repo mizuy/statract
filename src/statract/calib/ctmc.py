@@ -127,6 +127,9 @@ def propagate(
     t: jax.Array | float = 1.0,
     *,
     order: int = 18,
+    steps: int = 1,
+    max_step_rate: float | None = None,
+    max_steps: int = 32,
 ) -> jax.Array:
     """Move distributions forward: ``p @ exp(Q t)`` without forming ``exp(Q t)``.
 
@@ -143,24 +146,56 @@ def propagate(
         t: Elapsed time, broadcasting with the batch shape.
         order: Taylor order. Accurate when the total rate out of each state
             times ``t`` is at most about 1 (error below ``1 / (order + 1)!``).
-            Split longer steps into several calls.
+            For larger rates, raise ``steps``.
+        steps: Split ``t`` into this many equal steps (static). Each step
+            needs rate x ``t / steps`` of at most about 1.
+        max_step_rate: Adaptive splitting. If given, the number of steps is
+            chosen at run time as ``ceil(largest exit rate x t /
+            max_step_rate)`` over the whole batch (at most ``max_steps``), so
+            ordinary inputs take one step and only batches with a large rate
+            pay for more. ``steps`` must then be 1. With ``max_step_rate``
+            1.0, ``order`` 14 keeps the error per step below 1e-12.
+        max_steps: Upper bound for adaptive splitting (static).
 
     Returns:
         ``(..., S)``.
     """
     p = jnp.asarray(p)
-    a = jnp.asarray(rates) * jnp.asarray(t, dtype=p.dtype)[..., None]
+    a = jnp.asarray(rates) * (jnp.asarray(t, dtype=p.dtype) / steps)[..., None]
     a = jnp.broadcast_to(a, (*jnp.broadcast_shapes(a.shape[:-1], p.shape[:-1]), len(edges)))
     # Work column by column so XLA fuses each Taylor term into one elementwise pass.
     rate = [a[..., e] for e in range(len(edges))]
-    term = [p[..., i] for i in range(n_states)]
-    out = list(term)
-    for k in range(1, order + 1):
-        flow = [rate[e] * term[a_] for e, (a_, _) in enumerate(edges)]
-        nxt = [jnp.zeros_like(term[0]) for _ in range(n_states)]
-        for e, (a_, b_) in enumerate(edges):
-            nxt[a_] = nxt[a_] - flow[e]
-            nxt[b_] = nxt[b_] + flow[e]
-        term = [v / k for v in nxt]
-        out = [o + v for o, v in zip(out, term, strict=True)]
-    return jnp.stack(out, axis=-1)
+    def one(cols: list[jax.Array]) -> list[jax.Array]:
+        term, out = list(cols), list(cols)
+        for k in range(1, order + 1):
+            flow = [rate[e] * term[a_] for e, (a_, _) in enumerate(edges)]
+            nxt = [jnp.zeros_like(term[0]) for _ in range(n_states)]
+            for e, (a_, b_) in enumerate(edges):
+                nxt[a_] = nxt[a_] - flow[e]
+                nxt[b_] = nxt[b_] + flow[e]
+            term = [v / k for v in nxt]
+            out = [o + v for o, v in zip(out, term, strict=True)]
+        return out
+
+    cols = [jnp.broadcast_to(p[..., i], rate[0].shape) for i in range(n_states)]
+    if max_step_rate is not None:
+        if steps != 1:
+            raise ValueError("use either steps or max_step_rate")
+        exit_rate = [jnp.zeros_like(rate[0]) for _ in range(n_states)]
+        for e, (a_, _) in enumerate(edges):
+            exit_rate[a_] = exit_rate[a_] + rate[e]
+        biggest = jnp.max(jnp.stack([jnp.max(jnp.abs(v)) for v in exit_rate]))
+        n = jnp.clip(jnp.ceil(biggest / max_step_rate), 1, max_steps)
+        rate = [r / n for r in rate]
+
+        def body(c, i):
+            c = jax.lax.cond(i < n, lambda c: jnp.stack(one(list(jnp.moveaxis(c, -1, 0))), axis=-1), lambda c: c, c)
+            return c, None
+
+        out, _ = jax.lax.scan(body, jnp.stack(cols, axis=-1), jnp.arange(max_steps))
+        return out
+    if steps == 1:
+        return jnp.stack(one(cols), axis=-1)
+    out = jax.lax.fori_loop(0, steps, lambda _, c: jnp.stack(one(list(jnp.moveaxis(c, -1, 0))), axis=-1),
+                            jnp.stack(cols, axis=-1))
+    return out

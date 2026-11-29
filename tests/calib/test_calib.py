@@ -122,6 +122,13 @@ def test_transition_methods_and_propagate() -> None:
     p = jnp.asarray(rng.dirichlet(np.ones(7), 50))
     ref = jnp.einsum("bs,bst->bt", p, transition(q, 0.8, method="pade"))
     np.testing.assert_allclose(np.asarray(propagate(p, 7, edges, rates, 0.8)), np.asarray(ref), atol=1e-14)
+    # Large rates: adaptive splitting stays accurate, and its gradient is finite.
+    big_rates = rates.at[3, 0].set(25.0).at[7, 2].set(4.6)
+    ref = jnp.einsum("bs,bst->bt", p, transition(generator(7, edges, big_rates), 1.0, method="pade"))
+    got = propagate(p, 7, edges, big_rates, 1.0, order=14, max_step_rate=1.0)
+    np.testing.assert_allclose(np.asarray(got), np.asarray(ref), atol=1e-12)
+    g = jax.grad(lambda r: propagate(p, 7, edges, r, 1.0, order=14, max_step_rate=1.0)[:, 3].sum())(big_rates)
+    assert np.isfinite(np.asarray(g)).all()
 
 
 def test_unique_times() -> None:
