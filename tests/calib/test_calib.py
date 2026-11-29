@@ -450,9 +450,13 @@ def test_fit_mle_bounds_and_non_pd() -> None:
     np.testing.assert_allclose(res.x, [1.0, 0.5], atol=1e-6)
     assert res.at_bound.tolist() == [True, False]
     assert res.table()["at_bound"].to_list() == [True, False]
-    # A parameter the loss ignores makes the Hessian singular: se is nan for the whole fit.
+    # A parameter the loss ignores gets se nan; the other keeps its se (Hessian 2 -> se sqrt(1/2)).
     res = fit_mle(lambda x: (x[0] - 1.0) ** 2 + 0.0 * x[1], [0.0, 0.0])
-    assert np.isnan(res.se).all() and np.isnan(res.cov).all()
+    np.testing.assert_allclose(res.se[0], np.sqrt(0.5), rtol=1e-6)
+    assert np.isnan(res.se[1]) and np.isnan(res.cov[1]).all()
+    # A Hessian that is not positive definite in the remaining parameters: nan for the whole fit.
+    res = fit_mle(lambda x: (x[0] - 1.0) ** 2 - 1e-3 * x[1] ** 2, [0.0, 0.0], bounds=[(None, None), (-1.0, 1.0)])
+    assert np.isnan(res.se).all()
     assert res.names == ("theta0", "theta1")
 
 
@@ -496,3 +500,14 @@ def test_fit_mle_static_warns_only_at_the_end() -> None:
     np.testing.assert_allclose(res.x, [1.0], atol=1e-6)
     with pytest.warns(RuntimeWarning, match="too many steps"):
         fit_mle(lambda x, s: jnp.sum((x - 9.0) ** 2), [0.0], static=static)  # optimum needs more: warns
+
+
+def test_fit_mle_se_with_ignored_parameter() -> None:
+    """A parameter the loss ignores gets se nan; the others keep theirs."""
+
+    def nll(x):
+        return 0.5 * ((x[0] - 1.0) / 0.5) ** 2 + 0.5 * ((x[1] + 2.0) / 2.0) ** 2 + 0.0 * x[2]
+
+    res = fit_mle(nll, [0.0, 0.0, 3.0])
+    np.testing.assert_allclose(res.se[:2], [0.5, 2.0], rtol=1e-6)
+    assert np.isnan(res.se[2])

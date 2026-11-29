@@ -123,6 +123,7 @@ The estimates are centred on the truth, the Hessian standard errors match the sp
 - Pass per-exam arrays through `trans_xs`, not by indexing a closed-over array with `k` inside `trans`: indexing makes the backward pass cost grow with the square of the number of exams.
 - `propagate` is accurate while exit rate x step is at most about 1. If parameters can make rates larger, choose `steps` on the host with `steps_for` and pass `static=` to `fit_mle`. Do not switch with `lax.cond` inside `jit`: reverse mode keeps both branches, and the gradient got about 4 times slower in our tests.
 - If a trial point gives a non-finite loss, `fit_mle` returns a large value there so that the line search backs off, instead of stopping.
+- A parameter the loss does not depend on (for example one fixed by the data setup) gets `se` `nan`; the others still get standard errors.
 - The Hessian is computed one column at a time (Hessian-vector products), so it needs about as much memory as one gradient.
 - `fit_nuts` warns when there are divergent transitions. `dense_mass=True` (default) suits a near-normal posterior with correlated parameters. On a curved ridge (a weakly identified pair, for example one exam per person) it can give divergences and a small effective sample size; `dense_mass=False` worked better there.
 - A loss that is not a pure likelihood (for example a likelihood plus weighted squared errors to published targets) can be passed too, but its "posterior" width then depends on those weights.
