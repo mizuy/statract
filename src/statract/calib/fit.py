@@ -128,7 +128,7 @@ def fit_mle(
         s = None if static is None else static(x)
         if (kind, s) not in cache:
             f = nll if static is None else partial(_call_static, nll, s)
-            cache[kind, s] = jax.jit(jax.value_and_grad(f) if kind == "vg" else jax.hessian(f))
+            cache[kind, s] = jax.jit(jax.value_and_grad(f) if kind == "vg" else _hvp(f))
         return cache[kind, s]
 
     def fun(x: np.ndarray) -> tuple[float, np.ndarray]:
@@ -142,7 +142,10 @@ def fit_mle(
         options = {"ftol": 1e-14, "gtol": 1e-8, "maxiter": 2000} if method.upper() == "L-BFGS-B" else {}
     res = minimize(fun, x0, jac=True, method=method, bounds=bounds, options=options)
     x = np.asarray(res.x, dtype=float)
-    h = np.asarray(compiled("hess", x)(jnp.asarray(x)), dtype=float)
+    # Column by column (Hessian-vector products): jax.hessian pushes all k directions through the
+    # backward pass at once and can run out of memory on large likelihoods.
+    hvp = compiled("hess", x)
+    h = np.stack([np.asarray(hvp(jnp.asarray(x), jnp.asarray(e)), dtype=float) for e in np.eye(k)], axis=1)
     h = (h + h.T) / 2
     try:
         np.linalg.cholesky(h)
@@ -169,6 +172,13 @@ def fit_mle(
         nit=int(getattr(res, "nit", -1)),
         nfev=int(getattr(res, "nfev", -1)),
     )
+
+
+def _hvp(f: Callable) -> Callable:
+    def hvp(x: jax.Array, v: jax.Array) -> jax.Array:
+        return jax.jvp(jax.grad(f), (x,), (v,))[1]
+
+    return hvp
 
 
 def _call_static(nll: Callable, s: Hashable, x: jax.Array) -> jax.Array:
