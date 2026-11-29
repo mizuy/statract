@@ -60,6 +60,7 @@ flowchart TD
 | Handle missing data | Any | Multiple imputation | `impute_chained`, `pool` |
 | Find splitting rules | Continuous | Conditional inference tree | `conditional_tree` |
 | Run a cost-effectiveness analysis | Cost, QALY | Markov, ICER | `statract.cea` |
+| Calibrate a natural history model | Exam series (codes over time) | Hidden multi-state model, MLE, NUTS | `statract.calib` |
 
 ## Description: Table 1
 
@@ -349,6 +350,12 @@ Build the tree with `conditional_tree(frame, "y", ["age", "bmi", "stage"])` and 
 Run state transitions with a cohort Markov model (`simulate_cohort_markov`), build the ICER table (`calculate_icers`), and check robustness with one-way and probabilistic sensitivity analyses. See [Cost-effectiveness](../cea/overview.md) for the steps.
 
 Example: [Cost-effectiveness analysis with a Markov model](../examples/cea_sicksicker.md)
+
+## Calibrating a natural history model
+
+**When**: The disease state (for example normal, adenoma, cancer) is hidden, and you see only what repeated exams find. You want the transition rates and the detection probability, for example as inputs to a cost-effectiveness model.
+
+Write the negative log-likelihood from `generator`, `transition` (or `propagate`), `exam_matrices` and `forward_loglik`, then fit it with `fit_mle` (exact gradients, Hessian standard errors) or `fit_nuts` (Bayesian). Check the fit first on data from `simulate_exams`. Needs the extra `statract[calib]`. See [Calibration](../calib/overview.md) for the steps; posterior draws go to `statract.cea.run_psa`.
 
 ## Read next
 

@@ -27,6 +27,7 @@ flowchart LR
 | [Models](models/overview.md) | Linear and generalized linear models, Cox / AFT / Fine–Gray, mixed models, GAM, trees, matching, evaluation of prediction models | `fit_ols`, `fit_glm`, `cox_ph`, `fit_mixed`, `match_sample` |
 | [Figures](viz/overview.md) | Forest plots, Kaplan–Meier curves, calibration, decision curves, funnel plots | `plot_forest`, `plot_survival` |
 | [Cost-effectiveness](cea/overview.md) | Cohort Markov models, ICER, DSA / PSA | `simulate_cohort_markov`, `calculate_icers` |
+| [Calibration](calib/overview.md) | Fit a hidden multi-state (natural history) model to exam series: maximum likelihood and NUTS with automatic differentiation | `forward_loglik`, `fit_mle`, `fit_nuts` |
 
 ## Requirements
 
@@ -57,6 +58,7 @@ Extras, installed only when you need them:
 |-------|----------|----------|
 | `statract[r]` | rpy2, rpy2-arrow | The R bridge `statract.r`. Install R and the R packages you use separately |
 | `statract[gpboost]` | gpboost, pandas | The experimental `glmm_gpboost` |
+| `statract[calib]` | JAX, NumPyro | [Calibration](calib/overview.md) of hidden multi-state models (`statract.calib`) |
 
 ```bash
 pip install "statract[r] @ git+https://github.com/mizuy/statract"
@@ -91,6 +93,7 @@ cox_ph(frame, "Surv(time, event) ~ x")
 | Run regression or survival models | [Models](models/overview.md) (with a quickstart); formulas in [Wilkinson formula](models/formula.md) |
 | Make figures for a paper | [Figures](viz/overview.md) |
 | Run a cost-effectiveness analysis | [Cost-effectiveness](cea/overview.md) (with a quickstart) |
+| Calibrate a natural history model to screening exams | [Calibration](calib/overview.md) |
 | See worked examples from data to figures | [Example gallery](examples/index.md) |
 | Compare numbers and speed with R | [Models vs R](models/vs-r.md), [Benchmarks](models/benchmarks.md) |
 | Look up function arguments | [API](api/models/fit.md) |

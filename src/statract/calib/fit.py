@@ -39,7 +39,23 @@ def _names(names: Sequence[str] | None, k: int) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class MleResult:
-    """Result of :func:`fit_mle`."""
+    """Result of :func:`fit_mle`.
+
+    Attributes:
+        names: Parameter names.
+        x: Estimates on the working scale.
+        nll: ``nll`` at ``x``.
+        hessian: Hessian of ``nll`` at ``x``.
+        cov: Inverse Hessian (all ``nan`` if the Hessian is not positive
+            definite).
+        se: Standard errors, ``sqrt(diag(cov))``.
+        at_bound: ``True`` where an estimate sits at a bound (its ``se`` is
+            not valid).
+        success: SciPy's convergence flag.
+        message: SciPy's message.
+        nit: Iterations.
+        nfev: Evaluations of ``nll``.
+    """
 
     names: tuple[str, ...]
     x: np.ndarray
@@ -113,7 +129,9 @@ def fit_mle(
             from :func:`~statract.calib.steps_for`). ``nll`` is then called as
             ``nll(x, static(x))`` and compiled once per distinct value. Use it
             when a structural choice depends on the parameters; a run-time
-            switch inside ``jit`` makes gradients much slower.
+            switch inside ``jit`` makes gradients much slower. Runtime
+            warnings from ``static`` are silenced at trial points and shown
+            only for the final estimate.
 
     Returns:
         :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum; if
@@ -125,8 +143,17 @@ def fit_mle(
     labels = _names(names, k)
     cache: dict = {}
 
-    def compiled(kind: str, x: np.ndarray):
-        s = None if static is None else static(x)
+    def compiled(kind: str, x: np.ndarray, quiet: bool = True):
+        if static is None:
+            s = None
+        elif quiet:
+            # Trial points far from the optimum may ask for more steps than allowed (steps_for warns);
+            # the line search backs off from them, so warn only about the final point below.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                s = static(x)
+        else:
+            s = static(x)
         if (kind, s) not in cache:
             f = nll if static is None else partial(_call_static, nll, s)
             cache[kind, s] = jax.jit(jax.value_and_grad(f) if kind == "vg" else _hvp(f))
@@ -152,7 +179,7 @@ def fit_mle(
     x = np.asarray(res.x, dtype=float)
     # Column by column (Hessian-vector products): jax.hessian pushes all k directions through the
     # backward pass at once and can run out of memory on large likelihoods.
-    hvp = compiled("hess", x)
+    hvp = compiled("hess", x, quiet=False)
     h = np.stack([np.asarray(hvp(jnp.asarray(x), jnp.asarray(e)), dtype=float) for e in np.eye(k)], axis=1)
     h = (h + h.T) / 2
     try:
@@ -195,7 +222,14 @@ def _call_static(nll: Callable, s: Hashable, x: jax.Array) -> jax.Array:
 
 @dataclass(frozen=True)
 class NutsResult:
-    """Result of :func:`fit_nuts`. ``draws`` has shape ``(chains, draws, k)``."""
+    """Result of :func:`fit_nuts`.
+
+    Attributes:
+        names: Parameter names.
+        draws: Posterior draws on the working scale, ``(chains, draws, k)``.
+        divergences: Number of divergent transitions (0 is the goal).
+        extra: Reserved for extra output.
+    """
 
     names: tuple[str, ...]
     draws: np.ndarray
@@ -261,6 +295,10 @@ def fit_nuts(
 ) -> NutsResult:
     """Sample ``exp(-nll(theta) + log_prior(theta))`` with NUTS (NumPyro).
 
+    ``nll`` is called with ``theta`` only. Unlike :func:`fit_mle` there is no
+    ``static=``, so a model that picks ``steps`` on the host runs with its
+    default ``steps`` here; check that it is accurate over the posterior.
+
     Args:
         nll: Negative log-likelihood in ``jax.numpy``, on an unconstrained
             scale.
@@ -281,6 +319,10 @@ def fit_nuts(
             try ``False``.
         target_accept_prob: NUTS target acceptance.
         progress_bar: Show NumPyro's progress bar.
+
+    Returns:
+        :class:`NutsResult`. Warns (``RuntimeWarning``) when there are
+        divergent transitions.
     """
     from numpyro.infer import MCMC, NUTS
 

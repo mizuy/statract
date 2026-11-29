@@ -27,6 +27,7 @@ flowchart LR
 | [Models](models/overview.md) | 線形・一般化線形、Cox / AFT / Fine–Gray、混合、GAM、木、マッチング、予測の評価 | `fit_ols`、`fit_glm`、`cox_ph`、`fit_mixed`、`match_sample` |
 | [Figures](viz/overview.md) | forest、Kaplan–Meier、較正、決定曲線、funnel | `plot_forest`、`plot_survival` |
 | [Cost-effectiveness](cea/overview.md) | cohort Markov、ICER、DSA / PSA | `simulate_cohort_markov`、`calculate_icers` |
+| [Calibration](calib/overview.md) | 検査の系列に隠れた多状態モデル（自然史モデル）を合わせる。自動微分による最尤推定と NUTS | `forward_loglik`、`fit_mle`、`fit_nuts` |
 
 ## 動作環境と依存ライブラリ
 
@@ -57,6 +58,7 @@ pip install "git+https://github.com/mizuy/statract"
 |-------|----------|------|
 | `statract[r]` | rpy2、rpy2-arrow | R ブリッジ `statract.r`。R 本体と使う R パッケージは別に入れる |
 | `statract[gpboost]` | gpboost、pandas | 実験的な `glmm_gpboost` |
+| `statract[calib]` | JAX、NumPyro | 隠れた多状態モデルの[較正](calib/overview.md)（`statract.calib`） |
 
 ```bash
 pip install "statract[r] @ git+https://github.com/mizuy/statract"
@@ -91,6 +93,7 @@ cox_ph(frame, "Surv(time, event) ~ x")
 | 回帰や生存時間を動かしたい | [Models](models/overview.md)（Quickstart つき）、式の書き方は [Wilkinson 式](models/formula.md) |
 | 論文用の図を作りたい | [Figures](viz/overview.md) |
 | 費用効果分析をしたい | [Cost-effectiveness](cea/overview.md)（Quickstart つき） |
+| 自然史モデルを検診の検査データに合わせたい | [Calibration](calib/overview.md) |
 | 入力から図までの通しの例を見たい | [解析例ギャラリー](examples/index.md) |
 | R との数値の対応や速度を確認したい | [Models vs R](models/vs-r.md)、[Benchmarks](models/benchmarks.md) |
 | 関数の引数を調べたい | [API](api/models/fit.md) |

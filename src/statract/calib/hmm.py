@@ -44,7 +44,8 @@ def exam_matrices(
             cancer.
         reset: ``{state: new_state}`` after a found lesion is removed. States
             in ``detect`` that are not listed here go to state 0.
-        n_codes: Number of codes ``Y``. Default: largest code + 1.
+        n_codes: Number of codes ``Y``. Default: largest code + 1. Must
+            be larger than every code used.
 
     Returns:
         ``(emission, reset)`` with shapes ``(S, Y)`` and ``(Y, S, S)``.
@@ -59,6 +60,8 @@ def exam_matrices(
     if set(detect) & set(certain):
         raise ValueError("a state cannot be in both detect and certain")
     y = n_codes if n_codes is not None else max(codes, default=0) + 1
+    if codes and max(codes) >= y:
+        raise ValueError(f"n_codes is {y} but code {max(codes)} is used")
     probs = [jnp.asarray(p, dtype=float) for p, _ in detect.values()]
     dtype = jnp.result_type(float, *probs) if probs else jnp.result_type(float)
     e = jnp.zeros((n_states, y), dtype=dtype)
@@ -220,7 +223,7 @@ def pad_series(
         weight: Optional likelihood weight column.
         entry: Optional column with the time the person enters the model.
             ``gap[:, 0]`` is the first exam time minus this; without it,
-            ``gap[:, 0]`` is 0.
+            ``gap[:, 0]`` is 0. An exam before entry raises ``ValueError``.
 
     Returns:
         Dict with ``id`` ``(N,)``, ``time``, ``gap`` (time since the previous
@@ -243,6 +246,9 @@ def pad_series(
     g = np.where(col == 0, 0.0, t - prev)
     if entry is not None:
         g = np.where(col == 0, t - df[entry].to_numpy().astype(float), g)
+    if np.any(g < 0):
+        bad = df[id].to_numpy()[np.flatnonzero(g < 0)[0]]
+        raise ValueError(f"a gap is negative (id {bad}): the first exam comes before entry")
     gap[row, col] = g
     y = np.zeros((n, k), dtype=int)
     y[row, col] = df[obs].to_numpy().astype(int)
@@ -263,8 +269,9 @@ def split_gaps(time: np.ndarray, gap: np.ndarray, *, step: float = 1.0) -> dict[
 
     Args:
         time: Exam times ``(N, K)`` (for example from :func:`pad_series`).
-        gap: Time since the previous exam (or entry) ``(N, K)``.
-        step: Longest sub-step.
+        gap: Time since the previous exam (or entry) ``(N, K)``, not
+            negative.
+        step: Longest sub-step (positive).
 
     Returns:
         Dict with ``mid`` (midpoint time of each sub-step) and ``dt`` (its
@@ -273,6 +280,10 @@ def split_gaps(time: np.ndarray, gap: np.ndarray, *, step: float = 1.0) -> dict[
     """
     time = np.asarray(time, dtype=float)
     gap = np.asarray(gap, dtype=float)
+    if np.any(gap < 0):
+        raise ValueError("gap must not be negative")
+    if not step > 0:
+        raise ValueError("step must be positive")
     n_sub = np.where(gap > 0, np.ceil(gap / step - 1e-9), 0).astype(int)
     m = max(int(n_sub.max(initial=0)), 1)
     j = np.arange(m)

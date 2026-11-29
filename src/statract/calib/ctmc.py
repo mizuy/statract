@@ -7,6 +7,7 @@ rates.
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Sequence
 
 import jax
@@ -195,11 +196,23 @@ def steps_for(rates: np.ndarray, t: np.ndarray | float = 1.0, edges: Sequence[tu
         edges: ``(from, to)`` pairs. If given, rates leaving the same state are
             summed; otherwise each rate is taken alone.
         max_step_rate: Largest allowed rate x step.
-        max_steps: Upper bound.
+        max_steps: Upper bound. If more steps are needed, warns and returns
+            ``max_steps``; :func:`propagate` is then less accurate.
+
+    Returns:
+        The number of steps, a power of two between 1 and ``max_steps``.
     """
     a = np.asarray(rates, dtype=float) * np.asarray(t, dtype=float)[..., None]
     if edges is not None:
         src = np.array([e[0] for e in edges])
         a = np.stack([a[..., src == s].sum(axis=-1) for s in np.unique(src)], axis=-1)
     n = max(1.0, float(np.max(np.abs(a))) / max_step_rate) if a.size else 1.0
-    return int(min(max_steps, 2 ** math.ceil(math.log2(n))))
+    need = 2 ** math.ceil(math.log2(n))
+    if need > max_steps:
+        warnings.warn(
+            f"steps_for needs {need} steps but max_steps is {max_steps}: propagate will be inaccurate. "
+            "Raise max_steps or keep the rates smaller (for example with bounds).",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return int(min(max_steps, need))

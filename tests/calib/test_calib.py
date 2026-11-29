@@ -353,3 +353,146 @@ def test_recovers_truth_with_age_rates() -> None:
     assert res.success
     z = (res.x - truth) / res.se
     assert np.all(np.abs(z) < 3.5), z
+
+
+# ---------- input checks and options ----------
+def test_input_errors() -> None:
+    with pytest.raises(ValueError, match="different states"):
+        generator(3, [(0, 0)], jnp.array([0.1]))
+    with pytest.raises(ValueError, match="edges"):
+        generator(3, EDGES, jnp.array([0.1]))
+    q = generator(3, EDGES, jnp.array([0.02, 0.01]))
+    with pytest.raises(ValueError, match="method"):
+        transition(q, 1.0, method="eig")
+    em, _ = exam_matrices(3, {1: (0.6, 1)}, certain={2: 2})
+    with pytest.raises(ValueError, match="both"):
+        exam_matrices(3, {1: (0.6, 1)}, certain={1: 2})
+    with pytest.raises(ValueError, match="n_codes"):
+        exam_matrices(3, {1: (0.6, 1)}, certain={2: 2}, n_codes=2)
+    p0 = jnp.array([1.0, 0, 0])
+    with pytest.raises(ValueError, match=r"\(N, K\)"):
+        forward_loglik(p0, transition(q, 1.0), em, jnp.zeros(4, dtype=int))
+    with pytest.raises(ValueError, match="emission"):
+        forward_loglik(p0, transition(q, 1.0), em[None], jnp.zeros((4, 2), dtype=int))
+    with pytest.raises(ValueError, match="negative"):
+        split_gaps(np.array([[1.0]]), np.array([[-0.5]]))
+    with pytest.raises(ValueError, match="positive"):
+        split_gaps(np.array([[1.0]]), np.array([[0.5]]), step=0.0)
+    with pytest.raises(ValueError, match="before entry"):
+        pad_series(
+            pl.DataFrame({"id": [1, 1], "age": [49.0, 52.0], "y": [0, 1], "entry": [50.0, 50.0]}),
+            id="id", time="age", obs="y", entry="entry",
+        )
+    rates = lambda t: np.tile([0.1, MU], (t.size, 1))
+    with pytest.raises(ValueError, match="before entry"):
+        simulate_exams(3, EDGES, rates, np.array([[1.0]]), start=np.array([1.0, 0, 0]), entry=2.0,
+                       detect={1: (0.5, 1)})
+    with pytest.raises(ValueError, match="both"):
+        simulate_exams(3, EDGES, rates, np.array([[1.0]]), start=np.array([1.0, 0, 0]),
+                       detect={1: (0.5, 1)}, certain={1: 2})
+    with pytest.raises(ValueError, match="names"):
+        fit_mle(lambda x: jnp.sum(x**2), [1.0, 2.0], names=["a"])
+
+
+def test_steps_for_warns_at_cap() -> None:
+    assert steps_for(np.array([3.0, 1.0]), 1.0, EDGES) == 4
+    assert steps_for(np.array([0.6, 0.6]), 1.0) == 1
+    assert steps_for(np.array([0.6, 0.6]), 1.0, [(0, 1), (0, 2)]) == 2  # rates out of state 0 add up
+    with pytest.warns(RuntimeWarning, match="max_steps"):
+        assert steps_for(np.array([500.0, 1.0]), 1.0, EDGES) == 64
+
+
+def test_impossible_observation_gives_minus_inf() -> None:
+    """Cancer is absorbing and always seen, so cancer then 'nothing found' has probability 0."""
+    q = generator(3, EDGES, jnp.array([0.1, 0.05]))
+    em, rs = exam_matrices(3, {1: (0.6, 1)}, certain={2: 2})
+    ll = forward_loglik(jnp.array([1.0, 0, 0]), transition(q, 1.0), em, jnp.array([[2, 0], [0, 0]]), reset=rs)
+    assert np.isneginf(float(ll[0])) and np.isfinite(float(ll[1]))
+
+
+def test_pad_series_weight_and_empty() -> None:
+    frame = pl.DataFrame({"id": [1, 1, 2], "t": [0.0, 1.0, 0.5], "y": [0, 1, 0], "w": [0.0, 1.0, 2.0]})
+    out = pad_series(frame, id="id", time="t", obs="y", weight="w")
+    np.testing.assert_allclose(out["weight"], [[0.0, 1.0], [2.0, 0.0]])
+    np.testing.assert_allclose(out["gap"], [[0.0, 1.0], [0.0, 0.0]])
+    empty = pad_series(frame.clear(), id="id", time="t", obs="y")
+    assert empty["y"].shape == (0, 0)
+
+
+def test_split_gaps_exact_multiple_and_zero() -> None:
+    out = split_gaps(np.array([[52.0, 52.0]]), np.array([[2.0, 0.0]]), step=1.0)
+    assert out["dt"].shape == (1, 2, 2)  # 2.0 / 1.0 is exactly 2 sub-steps, not 3
+    np.testing.assert_allclose(out["dt"][0, 0], [1.0, 1.0])
+    np.testing.assert_allclose(out["dt"][0, 1], [0.0, 0.0])
+    np.testing.assert_allclose(out["mid"][0, 0], [50.5, 51.5])
+
+
+def test_simulate_exams_reset_and_per_person_start() -> None:
+    """``reset`` sends a found lesion to the given state; ``start`` may differ by person."""
+    times = np.array([[1.0, 1.5], [1.0, 1.5]])
+    df = simulate_exams(
+        3, EDGES, lambda t: np.zeros((t.size, 2)), times,
+        start=np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]),
+        detect={1: (1.0, 1)}, reset={1: 1}, seed=0,
+    )
+    # Person 0 starts with a lesion, is always found, and is reset to the lesion state again.
+    assert df.filter(pl.col("id") == 0)["y"].to_list() == [1, 1]
+    assert df.filter(pl.col("id") == 1)["y"].to_list() == [0, 0]
+    # The default reset goes to state 0.
+    df = simulate_exams(3, EDGES, lambda t: np.zeros((t.size, 2)), times[:1], start=np.array([0.0, 1.0, 0.0]),
+                        detect={1: (1.0, 1)}, seed=0)
+    assert df["y"].to_list() == [1, 0] and df["state"].to_list() == [1, 0]
+
+
+def test_fit_mle_bounds_and_non_pd() -> None:
+    res = fit_mle(lambda x: jnp.sum((x - jnp.array([2.0, 0.5])) ** 2), [0.0, 0.0], names=["a", "b"],
+                  bounds=[(None, 1.0), (None, None)])
+    np.testing.assert_allclose(res.x, [1.0, 0.5], atol=1e-6)
+    assert res.at_bound.tolist() == [True, False]
+    assert res.table()["at_bound"].to_list() == [True, False]
+    # A parameter the loss ignores makes the Hessian singular: se is nan for the whole fit.
+    res = fit_mle(lambda x: (x[0] - 1.0) ** 2 + 0.0 * x[1], [0.0, 0.0])
+    assert np.isnan(res.se).all() and np.isnan(res.cov).all()
+    assert res.names == ("theta0", "theta1")
+
+
+def test_fit_mle_backs_off_on_non_finite() -> None:
+    """A loss that is nan past a wall still converges: the line search backs off."""
+
+    def nll(x):
+        return jnp.where(x[0] < 3.0, (x[0] - 2.5) ** 2 + x[1] ** 2, jnp.nan)
+
+    res = fit_mle(nll, [-20.0, 1.0])
+    assert res.success
+    np.testing.assert_allclose(res.x, [2.5, 0.0], atol=1e-6)
+
+
+def test_fit_nuts_prior_and_single_chain() -> None:
+    """Normal likelihood x normal prior: the posterior is normal with known mean and sd."""
+    # Likelihood N(1, 1), prior N(0, 1)  ->  posterior N(0.5, 1/2).
+    post = fit_nuts(
+        lambda x: 0.5 * jnp.sum((x - 1.0) ** 2), [0.0], log_prior=lambda x: -0.5 * jnp.sum(x**2),
+        names=["m"], num_warmup=500, num_samples=4000, num_chains=1, seed=2,
+    )
+    assert post.draws.shape == (1, 4000, 1) and post.divergences == 0
+    s = post.summary(transform={"m": lambda v: v * 2.0})
+    assert abs(s["mean"][0] - 1.0) < 0.1
+    assert abs(s["sd"][0] - 2.0 * np.sqrt(0.5)) < 0.1
+    frame = post.to_frame()
+    assert frame.columns == ["chain", "draw", "m"] and frame["chain"].unique().to_list() == [0]
+
+
+def test_fit_mle_static_warns_only_at_the_end() -> None:
+    import warnings
+
+    def static(x):
+        if abs(x[0]) > 5:
+            warnings.warn("too many steps", RuntimeWarning, stacklevel=1)
+        return 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        res = fit_mle(lambda x, s: jnp.sum((x - 1.0) ** 2), [20.0], static=static)  # start far away: quiet
+    np.testing.assert_allclose(res.x, [1.0], atol=1e-6)
+    with pytest.warns(RuntimeWarning, match="too many steps"):
+        fit_mle(lambda x, s: jnp.sum((x - 9.0) ** 2), [0.0], static=static)  # optimum needs more: warns

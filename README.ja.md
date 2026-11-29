@@ -19,6 +19,8 @@ Python 3.13 以上が必要です。PyPI には公開していないので、Git
 pip install "git+https://github.com/mizuy/statract"
 # R ブリッジも使う場合
 pip install "statract[r] @ git+https://github.com/mizuy/statract"
+# 隠れた多状態モデルの較正も使う場合（JAX、NumPyro）
+pip install "statract[calib] @ git+https://github.com/mizuy/statract"
 ```
 
 ## 最小の例
@@ -46,7 +48,7 @@ cox_ph(frame, "Surv(time, event) ~ x")
 
 | セクション | 内容 |
 |------------|------|
-| [Guide](https://mizuy.github.io/statract/) | 手法の選び方、Table One、Models、Figures、Cost-effectiveness |
+| [Guide](https://mizuy.github.io/statract/) | 手法の選び方、Table One、Models、Figures、Cost-effectiveness、Calibration |
 | [Learn](https://mizuy.github.io/statract/learn/) | 臨床の問いから始める統計（因果推論、予測、統計モデリング、生存時間） |
 | [Examples](https://mizuy.github.io/statract/examples/) | 公開データを使った通しの解析例 |
 | [Benchmarks](https://mizuy.github.io/statract/models/benchmarks/) | 速度と、R との数値の一致 |
