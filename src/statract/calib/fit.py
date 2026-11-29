@@ -101,8 +101,10 @@ def fit_mle(
         method: A ``scipy.optimize.minimize`` method that uses gradients.
         options: Passed to ``scipy.optimize.minimize``. For L-BFGS-B the
             default is ``{"ftol": 1e-14, "gtol": 1e-8, "maxiter": 2000}``,
-            tighter than SciPy's, because exact gradients make it cheap and
-            a loose stop moves the estimate by a sizeable part of its SE.
+            tighter than SciPy's. Exact gradients make the extra steps cheap,
+            and SciPy's default can stop where the gradient is still clearly
+            non-zero (a small error, but it shows in comparisons and in the
+            Hessian).
 
     Returns:
         :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum; if
