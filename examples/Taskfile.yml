@@ -67,6 +67,11 @@ includes:
     dir: ./theory_bleeding
     vars:
       STEM: theory_bleeding
+  theory_sim:
+    taskfile: ./Taskfile.example.yml
+    dir: ./theory_sim
+    vars:
+      STEM: theory_sim
 
 tasks:
   all:
@@ -85,6 +90,7 @@ tasks:
       - task: psm_rhc:all
       - task: surv_colon:all
       - task: theory_bleeding:all
+      - task: theory_sim:all
 
   clear:
     desc: Remove every example's cache and output
@@ -102,3 +108,4 @@ tasks:
       - task: psm_rhc:clear
       - task: surv_colon:clear
       - task: theory_bleeding:clear
+      - task: theory_sim:clear

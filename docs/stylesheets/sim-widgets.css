@@ -1,0 +1,22 @@
+/* Interactive figures in docs/learn/sim (docs/javascripts/sim-widgets.js). */
+.md-typeset .wbox { margin: 1.4em 0; padding: 0.8em 1em 0.9em; border: 1px solid var(--md-default-fg-color--lightest); border-radius: 0.3rem; background: var(--md-code-bg-color); font-size: 0.72rem; }
+.md-typeset .wtitle { font-weight: 600; margin-bottom: 0.4em; }
+.md-typeset .wtitle::before { content: "動かせる図　"; color: var(--md-accent-fg-color); font-size: 0.9em; }
+.md-typeset .wctrl { display: flex; flex-wrap: wrap; gap: 0.3em 1.2em; align-items: center; }
+.md-typeset .wsl { display: inline-flex; align-items: center; gap: 0.4em; }
+.md-typeset .wsl input { width: 9em; accent-color: var(--md-accent-fg-color); }
+.md-typeset .wsl output { font-family: var(--md-code-font-family); min-width: 3.6em; }
+.md-typeset .wctrl button, .md-typeset .wctrl select { font: inherit; padding: 0.15em 0.6em; border: 1px solid var(--md-default-fg-color--lighter); border-radius: 0.2rem; background: var(--md-default-bg-color); color: var(--md-default-fg-color); cursor: pointer; }
+.md-typeset .wplot { width: 100%; height: auto; display: block; color: var(--md-default-fg-color); }
+.md-typeset .wplot .wgrid { stroke: var(--md-default-fg-color--lightest); stroke-width: 1; }
+.md-typeset .wplot .waxis { stroke: var(--md-default-fg-color--light); stroke-width: 1; }
+.md-typeset .wplot .wtick { fill: var(--md-default-fg-color--light); font-size: 11px; }
+.md-typeset .wplot .wlab { fill: var(--md-default-fg-color); font-size: 12px; }
+.md-typeset .wplot .wnote { font-size: 11px; fill: var(--md-default-fg-color); }
+.md-typeset .wplot .wleg { fill: var(--md-code-bg-color); opacity: 0.88; }
+.md-typeset .wcanvas { width: 100%; max-width: 620px; height: auto; display: block; cursor: crosshair; background: #fff; border-radius: 0.2rem; }
+.md-typeset .wout { color: var(--md-default-fg-color--light); line-height: 1.6; margin-top: 0.3em; font-variant-numeric: tabular-nums; }
+.md-typeset .wrow { display: flex; flex-wrap: wrap; gap: 1em; align-items: center; }
+.md-typeset .wmat table { font-size: 0.9em; }
+.md-typeset .wmat td { font-family: var(--md-code-font-family); }
+.md-typeset .wgrow { flex: 1 1 20em; min-width: 0; }
