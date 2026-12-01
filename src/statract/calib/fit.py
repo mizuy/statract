@@ -11,10 +11,13 @@ Work on an unconstrained scale (log rates, logit probabilities). Bounds in
 
 from __future__ import annotations
 
+import os
 import warnings
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
+import time
 from functools import partial
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -110,6 +113,8 @@ def fit_mle(
     method: str = "L-BFGS-B",
     options: dict | None = None,
     static: Callable[[np.ndarray], Hashable] | None = None,
+    progress: str | os.PathLike | None = None,
+    progress_every: float = 30.0,
 ) -> MleResult:
     """Minimize ``nll`` with exact gradients; standard errors from the Hessian.
 
@@ -133,6 +138,13 @@ def fit_mle(
             switch inside ``jit`` makes gradients much slower. Runtime
             warnings from ``static`` are silenced at trial points and shown
             only for the final estimate.
+        progress: Optional path of a progress file
+            (:class:`statract.progress.ProgressFile`, name it
+            ``<name>.progress.json``, the format ``kage progress`` reads): optimizer iterations, the best loss so far and
+            the number of loss evaluations, rewritten every
+            ``progress_every`` seconds. The optimizer has no known end, so
+            the file has a count and no time left.
+        progress_every: Seconds between writes of the progress file.
 
     Returns:
         :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum.
@@ -162,8 +174,16 @@ def fit_mle(
         return cache[kind, s]
 
     best = [np.inf]
+    nfev = [0]
+    pf = None
+    if progress is not None:
+        from statract.progress import ProgressFile
+
+        pf = ProgressFile(progress, total=None, job=f"MLE {method}", every=progress_every, info={"k": k})
+        pf.update(0, phase="compile", force=True)
 
     def fun(x: np.ndarray) -> tuple[float, np.ndarray]:
+        nfev[0] += 1
         v, g = compiled("vg", x)(jnp.asarray(x))
         v = float(v)
         g = np.asarray(g, dtype=float)
@@ -177,7 +197,22 @@ def fit_mle(
 
     if options is None:
         options = {"ftol": 1e-14, "gtol": 1e-8, "maxiter": 2000} if method.upper() == "L-BFGS-B" else {}
-    res = minimize(fun, x0, jac=True, method=method, bounds=bounds, options=options)
+    callback = None
+    if pf is not None:
+        it = [0]
+
+        def callback(*_args) -> None:
+            it[0] += 1
+            pf.update(it[0], phase="optimize", best_loss=best[0], nfev=nfev[0])
+
+    try:
+        res = minimize(fun, x0, jac=True, method=method, bounds=bounds, options=options, callback=callback)
+    except BaseException as exc:
+        if pf is not None:
+            pf.finish("failed", error=type(exc).__name__)
+        raise
+    if pf is not None:
+        pf.update(int(getattr(res, "nit", 0)), phase="hessian", force=True, best_loss=float(res.fun), nfev=nfev[0])
     x = np.asarray(res.x, dtype=float)
     # Column by column (Hessian-vector products): jax.hessian pushes all k directions through the
     # backward pass at once and can run out of memory on large likelihoods.
@@ -185,6 +220,8 @@ def fit_mle(
     h = np.stack([np.asarray(hvp(jnp.asarray(x), jnp.asarray(e)), dtype=float) for e in np.eye(k)], axis=1)
     h = (h + h.T) / 2
     cov, se = _inverse_hessian(h)
+    if pf is not None:
+        pf.finish("done", best_loss=float(res.fun), nfev=nfev[0], success=bool(res.success))
     at_bound = np.zeros(k, dtype=bool)
     if bounds is not None:
         for i, (lo, hi) in enumerate(bounds):
@@ -235,6 +272,58 @@ def _hvp(f: Callable) -> Callable:
         return jax.jvp(jax.grad(f), (x,), (v,))[1]
 
     return hvp
+
+
+def _nuts_stepwise(
+    kernel, init: np.ndarray, seed: int, num_warmup: int, num_samples: int, progress: Path, every: float,
+) -> tuple[np.ndarray, int]:
+    """Run NUTS chains one iteration per Python call, writing a progress file.
+
+    Same keys, start and kernel as ``MCMC.run`` with ``chain_method="sequential"``.
+    """
+    from statract.progress import ProgressFile
+
+    num_chains, k = init.shape
+    keys = jax.random.split(jax.random.PRNGKey(seed), num_chains) if num_chains > 1 else [jax.random.PRNGKey(seed)]
+    per_chain = num_warmup + num_samples
+    draws = np.full((num_chains, num_samples, k), np.nan)
+    div = 0
+    partial_path = progress.with_name(progress.name.removesuffix(".json").removesuffix(".progress") + ".partial.npz")
+    last_partial = [-np.inf]
+
+    def save_partial(c: int, n: int) -> None:
+        tmp = partial_path.with_name(f".{partial_path.name}.{os.getpid()}.tmp.npz")
+        np.savez(tmp, draws=draws, chain=c, n=n)
+        os.replace(tmp, partial_path)
+        last_partial[0] = time.time()
+
+    job = f"NUTS {num_chains} chain(s) x {num_warmup}+{num_samples}"
+    with ProgressFile(progress, total=num_chains * per_chain, job=job, every=every,
+                      info={"k": k, "seed": seed, "num_warmup": num_warmup, "num_samples": num_samples}) as pf:
+        step = None
+        for c in range(num_chains):
+            pf.update(c * per_chain, phase=f"chain {c + 1}/{num_chains} compile", force=True)
+            state = kernel.init(keys[c], num_warmup, jnp.asarray(init[c]), model_args=(), model_kwargs={})
+            if step is None:
+                step = jax.jit(lambda s: kernel.sample(s, (), {}))
+            for i in range(per_chain):
+                state = step(state)
+                warm = i < num_warmup
+                if not warm:
+                    j = i - num_warmup
+                    draws[c, j] = np.asarray(state.z, dtype=float)
+                    div += int(state.diverging)
+                pf.update(
+                    c * per_chain + i + 1,
+                    phase=f"chain {c + 1}/{num_chains} {'warmup' if warm else 'sampling'}",
+                    step_size=float(state.adapt_state.step_size),
+                    divergences=div,
+                    tree_steps=int(state.num_steps),
+                )
+                if not warm and time.time() - last_partial[0] >= every:
+                    save_partial(c, i - num_warmup + 1)
+            save_partial(c, num_samples)
+    return draws, div
 
 
 def _call_static(nll: Callable, s: Hashable, x: jax.Array) -> jax.Array:
@@ -313,6 +402,8 @@ def fit_nuts(
     dense_mass: bool = True,
     target_accept_prob: float = 0.8,
     progress_bar: bool = False,
+    progress: str | os.PathLike | None = None,
+    progress_every: float = 30.0,
 ) -> NutsResult:
     """Sample ``exp(-nll(theta) + log_prior(theta))`` with NUTS (NumPyro).
 
@@ -340,6 +431,18 @@ def fit_nuts(
             try ``False``.
         target_accept_prob: NUTS target acceptance.
         progress_bar: Show NumPyro's progress bar.
+        progress: Optional path of a progress file
+            (:class:`statract.progress.ProgressFile`, name it
+            ``<name>.progress.json``, the format ``kage progress`` reads). The chains are then stepped one iteration
+            at a time from Python (the same kernel, keys and start as
+            without it, so the draws are the same), and every
+            ``progress_every`` seconds the file gets the iteration, the
+            phase (warmup / sampling), the step size and the divergences so
+            far. The kept draws so far go to ``<name>.partial.npz``
+            (``draws`` (chains, n, k), ``chain``, ``n``), so a run that dies
+            still leaves them. Use it when an iteration takes a second or
+            more; for fast models the per-iteration call adds overhead.
+        progress_every: Seconds between writes of the progress file.
 
     Returns:
         :class:`NutsResult`. Warns (``RuntimeWarning``) when there are
@@ -368,10 +471,15 @@ def fit_nuts(
     )
     rng = np.random.default_rng(seed)
     init = x0 + init_jitter * rng.standard_normal((num_chains, k))
-    init_params = jnp.asarray(init if num_chains > 1 else init[0])
-    mcmc.run(jax.random.PRNGKey(seed), init_params=init_params, extra_fields=("diverging",))
-    draws = np.asarray(mcmc.get_samples(group_by_chain=True), dtype=float).reshape(num_chains, num_samples, k)
-    div = int(np.asarray(mcmc.get_extra_fields()["diverging"]).sum())
+    if progress is None:
+        init_params = jnp.asarray(init if num_chains > 1 else init[0])
+        mcmc.run(jax.random.PRNGKey(seed), init_params=init_params, extra_fields=("diverging",))
+        draws = np.asarray(mcmc.get_samples(group_by_chain=True), dtype=float).reshape(num_chains, num_samples, k)
+        div = int(np.asarray(mcmc.get_extra_fields()["diverging"]).sum())
+    else:
+        draws, div = _nuts_stepwise(
+            kernel, init, seed, num_warmup, num_samples, Path(progress), progress_every,
+        )
     if div > 0:
         warnings.warn(
             f"{div} divergent transitions: the draws may be biased. Try target_accept_prob=0.95, "
