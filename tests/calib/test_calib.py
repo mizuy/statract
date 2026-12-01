@@ -511,3 +511,32 @@ def test_fit_mle_se_with_ignored_parameter() -> None:
     res = fit_mle(nll, [0.0, 0.0, 3.0])
     np.testing.assert_allclose(res.se[:2], [0.5, 2.0], rtol=1e-6)
     assert np.isnan(res.se[2])
+
+
+def test_fit_nuts_progress_same_draws(tmp_path) -> None:
+    """With a progress file the chains are stepped from Python; the draws are the same as without it."""
+    import json
+
+    nll = lambda x: 0.5 * jnp.sum(((x - jnp.array([1.0, -2.0])) / jnp.array([1.0, 0.5])) ** 2)  # noqa: E731
+    kw = dict(names=["a", "b"], num_warmup=60, num_samples=80, num_chains=2, seed=3)
+    plain = fit_nuts(nll, [0.0, 0.0], **kw)
+    path = tmp_path / "nuts.progress.json"
+    stepped = fit_nuts(nll, [0.0, 0.0], progress=path, progress_every=0.0, **kw)
+    np.testing.assert_allclose(stepped.draws, plain.draws, rtol=1e-10, atol=1e-12)
+    assert stepped.divergences == plain.divergences
+    d = json.loads(path.read_text())
+    assert d["status"] == "done" and d["done"] == d["total"] == 2 * 140
+    assert d["phase"] == "chain 2/2 sampling" and "step_size" in d["extra"]
+    part = np.load(path.with_name("nuts.partial.npz"))
+    np.testing.assert_allclose(part["draws"], plain.draws, rtol=1e-10, atol=1e-12)
+    assert int(part["n"]) == 80
+
+
+def test_fit_mle_progress(tmp_path) -> None:
+    import json
+
+    path = tmp_path / "mle.progress.json"
+    res = fit_mle(lambda x: jnp.sum((x - 1.0) ** 2), [3.0, -2.0], progress=path, progress_every=0.0)
+    d = json.loads(path.read_text())
+    assert d["status"] == "done" and d["total"] is None and d["done"] >= 1
+    assert abs(d["extra"]["best_loss"] - res.nll) < 1e-12
