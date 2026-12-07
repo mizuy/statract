@@ -43,7 +43,13 @@ from statract.calib.ctmc import (
     unique_times,
 )
 from statract.calib.fit import MleResult, NutsResult, fit_mle, fit_nuts
-from statract.calib.hmm import exam_matrices, forward_loglik, pad_series, split_gaps
+from statract.calib.hmm import (
+    exam_matrices,
+    forward_loglik,
+    length_buckets,
+    pad_series,
+    split_gaps,
+)
 from statract.calib.sim import simulate_exams
 
 __all__ = [
@@ -54,6 +60,7 @@ __all__ = [
     "fit_nuts",
     "forward_loglik",
     "generator",
+    "length_buckets",
     "pad_series",
     "propagate",
     "simulate_exams",

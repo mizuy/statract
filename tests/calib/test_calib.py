@@ -540,3 +540,16 @@ def test_fit_mle_progress(tmp_path) -> None:
     d = json.loads(path.read_text())
     assert d["status"] == "done" and d["total"] is None and d["done"] >= 1
     assert abs(d["extra"]["best_loss"] - res.nll) < 1e-12
+
+
+def test_length_buckets_cover_everyone_and_keep_used_columns():
+    from statract.calib import length_buckets
+    mask = np.zeros((6, 8), bool)
+    for i, L in enumerate([0, 1, 2, 3, 5, 8]):
+        mask[i, :L] = True
+    mask[2, 0] = False  # a gap inside the series still needs the later column
+    groups = length_buckets(mask)
+    assert sorted(np.concatenate([g for g, _ in groups]).tolist()) == list(range(6))
+    for idx, width in groups:
+        assert not mask[idx][:, width:].any()
+    assert [w for _, w in groups] == [1, 2, 3, 6, 8]

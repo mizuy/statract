@@ -5,7 +5,7 @@ Disease-agnostic building blocks for **calibrating a hidden multi-state model** 
 | Layer | Module | Main functions |
 |-------|--------|----------------|
 | Continuous-time transitions | `statract.calib.ctmc` | `generator`, `transition`, `propagate`, `steps_for`, `unique_times` |
-| Exams and the forward likelihood | `statract.calib.hmm` | `exam_matrices`, `forward_loglik`, `pad_series`, `split_gaps` |
+| Exams and the forward likelihood | `statract.calib.hmm` | `exam_matrices`, `forward_loglik`, `pad_series`, `split_gaps`, `length_buckets` |
 | Synthetic data | `statract.calib.sim` | `simulate_exams` |
 | Fitting | `statract.calib.fit` | `fit_mle`, `fit_nuts` |
 
@@ -122,6 +122,7 @@ The estimates are centred on the truth, the Hessian standard errors match the sp
 - With one matrix per person and step, use `propagate` instead of `transition`. It works on the edge list column by column and never builds `(S, S)` matrices. Batched tiny matrix products are slow in XLA on CPU, so this is several times faster.
 - Pass per-exam arrays through `trans_xs`, not by indexing a closed-over array with `k` inside `trans`: indexing makes the backward pass cost grow with the square of the number of exams.
 - `propagate` is accurate while exit rate x step is at most about 1. If parameters can make rates larger, choose `steps` on the host with `steps_for` and pass `static=` to `fit_mle`. Do not switch with `lax.cond` inside `jit`: reverse mode keeps both branches, and the gradient got about 4 times slower in our tests.
+- When a few long series set the padded width, group people with `length_buckets(mask)` and run each group on its own trimmed width: columns after a person's last used exam do not change their likelihood. If a part of the model depends only on a few distinct values (for example the step from a common entry age to each first exam, with integer ages), compute it once per distinct value and index it per person. In one lesion-count model these two changes made the value and gradient about 9 times faster.
 - If a trial point gives a non-finite loss, `fit_mle` returns a large value there so that the line search backs off, instead of stopping.
 - A parameter the loss does not depend on (for example one fixed by the data setup) gets `se` `nan`; the others still get standard errors.
 - The Hessian is computed one column at a time (Hessian-vector products), so it needs about as much memory as one gradient.
