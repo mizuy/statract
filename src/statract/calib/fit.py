@@ -48,7 +48,8 @@ class MleResult:
         names: Parameter names.
         x: Estimates on the working scale.
         nll: ``nll`` at ``x``.
-        hessian: Hessian of ``nll`` at ``x``.
+        hessian: Hessian of ``nll`` at ``x`` (``nan`` rows and columns for
+            parameters in ``fixed``).
         cov: Inverse Hessian. Rows and columns of parameters the loss does
             not depend on are ``nan``; the rest is all ``nan`` if the Hessian
             of the other parameters is not positive definite.
@@ -115,6 +116,9 @@ def fit_mle(
     static: Callable[[np.ndarray], Hashable] | None = None,
     progress: str | os.PathLike | None = None,
     progress_every: float = 30.0,
+    fixed: Mapping[int | str, float] | None = None,
+    cache: dict | None = None,
+    hessian: bool = True,
 ) -> MleResult:
     """Minimize ``nll`` with exact gradients; standard errors from the Hessian.
 
@@ -145,6 +149,19 @@ def fit_mle(
             ``progress_every`` seconds. The optimizer has no known end, so
             the file has a count and no time left.
         progress_every: Seconds between writes of the progress file.
+        fixed: Optional ``{name or index: value}``. These parameters are held
+            at ``value`` and only the others are optimized. ``nll`` still
+            takes the full vector, so the same compiled function serves fits
+            with different fixed sets. Fixed parameters get ``se`` ``nan`` and
+            ``nan`` rows and columns in ``hessian`` and ``cov``.
+        cache: Optional dict that keeps the compiled functions between calls.
+            Pass the same dict to repeated fits of the same ``nll`` (for
+            example rounds of a fit done in stages) so JAX compiles once. A
+            dict belongs to one ``nll``; passing it with another raises
+            ``ValueError``.
+        hessian: ``False`` skips the Hessian (``hessian``, ``cov`` and ``se``
+            are ``nan``), for inner rounds whose standard errors are not
+            used.
 
     Returns:
         :class:`MleResult`. ``cov`` is the inverse Hessian at the optimum.
@@ -152,12 +169,40 @@ def fit_mle(
         others still get theirs; if the Hessian of the others is not positive
         definite, ``se`` is ``nan`` for the whole fit.
     """
-    x0 = np.asarray(x0, dtype=float)
-    k = x0.size
-    labels = _names(names, k)
-    cache: dict = {}
+    x_full = np.asarray(x0, dtype=float).copy()
+    k_all = x_full.size
+    labels = _names(names, k_all)
+    fix_idx: dict[int, float] = {}
+    for key, v in (fixed or {}).items():
+        i = labels.index(key) if isinstance(key, str) else int(key)
+        if not 0 <= i < k_all:
+            raise ValueError(f"fixed index {key!r} is out of range")
+        fix_idx[i] = float(v)
+    for i, v in fix_idx.items():
+        x_full[i] = v
+    free = np.array([i for i in range(k_all) if i not in fix_idx], dtype=int)
+    if free.size == 0:
+        raise ValueError("every parameter is fixed")
+    if bounds is not None:
+        if len(bounds) != k_all:
+            raise ValueError(f"bounds has {len(bounds)} entries but theta has {k_all}")
+        bounds = [bounds[i] for i in free]
+    x0 = x_full[free]
+    k = free.size
+
+    def full(x: np.ndarray) -> np.ndarray:
+        out = x_full.copy()
+        out[free] = x
+        return out
+
+    if cache is None:
+        cache = {}
+    owner = cache.setdefault("__nll__", nll)
+    if owner is not nll:
+        raise ValueError("cache was filled by another nll; use one cache per nll")
 
     def compiled(kind: str, x: np.ndarray, quiet: bool = True):
+        x = full(x)
         if static is None:
             s = None
         elif quiet:
@@ -173,6 +218,10 @@ def fit_mle(
             cache[kind, s] = jax.jit(jax.value_and_grad(f) if kind == "vg" else _hvp(f))
         return cache[kind, s]
 
+    def value_grad(x: np.ndarray):
+        v, g = compiled("vg", x)(jnp.asarray(full(x)))
+        return v, np.asarray(g, dtype=float)[free]
+
     best = [np.inf]
     nfev = [0]
     pf = None
@@ -184,9 +233,8 @@ def fit_mle(
 
     def fun(x: np.ndarray) -> tuple[float, np.ndarray]:
         nfev[0] += 1
-        v, g = compiled("vg", x)(jnp.asarray(x))
+        v, g = value_grad(x)
         v = float(v)
-        g = np.asarray(g, dtype=float)
         if not (np.isfinite(v) and np.all(np.isfinite(g))):
             # A trial point where the loss breaks down (overflow, nan). SciPy's line search stops on
             # inf, so return a large finite value instead: it then backs off to a shorter step.
@@ -216,20 +264,27 @@ def fit_mle(
     x = np.asarray(res.x, dtype=float)
     # Column by column (Hessian-vector products): jax.hessian pushes all k directions through the
     # backward pass at once and can run out of memory on large likelihoods.
-    hvp = compiled("hess", x, quiet=False)
-    h = np.stack([np.asarray(hvp(jnp.asarray(x), jnp.asarray(e)), dtype=float) for e in np.eye(k)], axis=1)
-    h = (h + h.T) / 2
-    cov, se = _inverse_hessian(h)
+    h, cov = np.full((k_all, k_all), np.nan), np.full((k_all, k_all), np.nan)
+    se = np.full(k_all, np.nan)
+    if hessian:
+        hvp = compiled("hess", x, quiet=False)
+        xf = jnp.asarray(full(x))
+        eye = np.zeros((k, k_all))
+        eye[np.arange(k), free] = 1.0
+        hf = np.stack([np.asarray(hvp(xf, jnp.asarray(e)), dtype=float)[free] for e in eye], axis=1)
+        hf = (hf + hf.T) / 2
+        covf, sef = _inverse_hessian(hf)
+        h[np.ix_(free, free)], cov[np.ix_(free, free)], se[free] = hf, covf, sef
     if pf is not None:
         pf.finish("done", best_loss=float(res.fun), nfev=nfev[0], success=bool(res.success))
-    at_bound = np.zeros(k, dtype=bool)
+    at_bound = np.zeros(k_all, dtype=bool)
     if bounds is not None:
-        for i, (lo, hi) in enumerate(bounds):
-            tol = 1e-8 * max(1.0, abs(x[i]))
-            at_bound[i] = (lo is not None and x[i] - lo <= tol) or (hi is not None and hi - x[i] <= tol)
+        for j, (lo, hi) in enumerate(bounds):
+            tol = 1e-8 * max(1.0, abs(x[j]))
+            at_bound[free[j]] = (lo is not None and x[j] - lo <= tol) or (hi is not None and hi - x[j] <= tol)
     return MleResult(
         names=labels,
-        x=x,
+        x=full(x),
         nll=float(res.fun),
         hessian=h,
         cov=cov,
