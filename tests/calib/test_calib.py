@@ -540,3 +540,51 @@ def test_fit_mle_progress(tmp_path) -> None:
     d = json.loads(path.read_text())
     assert d["status"] == "done" and d["total"] is None and d["done"] >= 1
     assert abs(d["extra"]["best_loss"] - res.nll) < 1e-12
+
+
+def test_length_buckets_cover_everyone_and_keep_used_columns():
+    from statract.calib import length_buckets
+    mask = np.zeros((6, 8), bool)
+    for i, L in enumerate([0, 1, 2, 3, 5, 8]):
+        mask[i, :L] = True
+    mask[2, 0] = False  # a gap inside the series still needs the later column
+    groups = length_buckets(mask)
+    assert sorted(np.concatenate([g for g, _ in groups]).tolist()) == list(range(6))
+    for idx, width in groups:
+        assert not mask[idx][:, width:].any()
+    assert [w for _, w in groups] == [1, 2, 3, 6, 8]
+
+
+def test_fit_mle_fixed_and_cache() -> None:
+    """Fixed parameters are held; one cache compiles once across fits with different fixed sets."""
+    calls = [0]
+
+    def nll(x):
+        calls[0] += 1  # counts traces, not evaluations
+        a, b, c = x[0], x[1], x[2]
+        return (a - 1.0) ** 2 + 2.0 * (b - a) ** 2 + 0.5 * (c + 2.0) ** 2
+
+    cache: dict = {}
+    res = fit_mle(nll, [0.0, 5.0, 0.0], names=["a", "b", "c"], fixed={"b": 3.0}, cache=cache,
+                  bounds=[(None, None), (0.0, 10.0), (None, -2.5)])
+    # With b = 3: a minimizes (a-1)^2 + 2(3-a)^2 -> a = 7/3; c hits its bound -2.5.
+    np.testing.assert_allclose(res.x, [7 / 3, 3.0, -2.5], atol=1e-6)
+    assert res.at_bound.tolist() == [False, False, True]
+    np.testing.assert_allclose(res.hessian[0, 0], 6.0, rtol=1e-8)
+    assert np.isnan(res.se[1]) and np.isnan(res.hessian[1]).all() and np.isnan(res.cov[:, 1]).all()
+    np.testing.assert_allclose(res.se[0], np.sqrt(1 / 6), rtol=1e-6)
+    traced = calls[0]
+    # Same cache, other fixed set: no new trace.
+    res2 = fit_mle(nll, res.x, names=["a", "b", "c"], fixed={2: -2.0}, cache=cache)
+    np.testing.assert_allclose(res2.x, [1.0, 1.0, -2.0], atol=1e-6)
+    assert calls[0] == traced
+    # Fit with nothing fixed matches the plain call.
+    plain = fit_mle(nll, [0.0, 0.0, 0.0])
+    np.testing.assert_allclose(fit_mle(nll, [0.0, 0.0, 0.0], cache=cache).se, plain.se, rtol=1e-10)
+    with pytest.raises(ValueError, match="another nll"):
+        fit_mle(lambda x: jnp.sum(x**2), [1.0, 1.0, 1.0], cache=cache)
+    with pytest.raises(ValueError, match="every parameter"):
+        fit_mle(nll, [0.0, 0.0, 0.0], fixed={0: 0.0, 1: 0.0, 2: 0.0})
+    res = fit_mle(nll, [0.0, 0.0, 0.0], hessian=False)
+    np.testing.assert_allclose(res.x, plain.x, atol=1e-8)
+    assert np.isnan(res.se).all() and np.isnan(res.hessian).all()

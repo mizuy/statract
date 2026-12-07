@@ -68,6 +68,11 @@ flowchart LR
 
 `net_monetary_benefit(cost, effect, wtp=...)` は NMB = effect × WTP − cost です。
 
+### `rng`・`weights` — 精度を変えずに microsimulation を速くする
+
+- `keyed_uniform(key, t)`：単位（人・病変）ごとの 64 ビットの鍵と周期 `t` だけで決まる一様乱数（splitmix64）。どの順で回しても、一部の単位だけ回しても、群の間で同じ乱数になります（共通乱数）。鍵は `new_keys(rng, n)` で作ります。`statract.cea.rng` には人ごとのループを回す numba の関数（`keyed_uniform_nb`、続けて引く `stream_*_nb`）もあります。
+- `subsample_by_flag(flag, frac, rng)`：印のある単位は全部、ほかは `frac` だけ残し、重みの和が元の数になるようにします。印のない人（一生病変ができない人など）がどの群でも同じ結果になるときに使います。群の差には効かないからです。`stratified_mean_se(x, weight, strata)` で重み付きの平均と標準誤差を出します。
+
 ### `sensitivity` — 感度分析の後段
 
 呼び出し側が「パラメータ dict → `(costs, effects)`」を渡します。

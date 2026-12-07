@@ -79,6 +79,11 @@ The caller passes a function "parameter dict → `(costs, effects)`".
 
 Draw parameter distributions (for example, Gamma for costs) on the user side.
 
+### `rng` and `weights` — faster microsimulation with the same precision
+
+- `keyed_uniform(key, t)`: a uniform that depends only on a unit's 64-bit key and the cycle `t` (splitmix64). Every arm gets the same draws (common random numbers) whatever order or subset of units is simulated. `new_keys(rng, n)` makes keys. `statract.cea.rng` also has numba versions (`keyed_uniform_nb`, and `stream_*_nb` for several draws in a row) for kernels that loop over people.
+- `subsample_by_flag(flag, frac, rng)`: keep every flagged unit and `frac` of the others, with weights that add up to the original count. Use it when unflagged people (for example people who never develop a lesion) have the same outcome in every arm: they add nothing to the differences between arms. `stratified_mean_se(x, weight, strata)` gives the weighted mean and its standard error.
+
 ## Quickstart
 
 The only dependencies are Python packages (`numpy`, `polars`). You do not need R.

@@ -15,7 +15,7 @@ array is the same for everyone.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -257,6 +257,37 @@ def pad_series(
     mask = np.zeros((n, k), dtype=bool)
     mask[row, col] = True
     return {"id": ids, "time": out_t, "gap": gap, "y": y, "weight": w, "mask": mask}
+
+
+def length_buckets(mask: np.ndarray, edges: Sequence[int] = (1, 2, 3, 4, 6)) -> list[tuple[np.ndarray, int]]:
+    """Group people by how many exam columns they need, to skip padded columns.
+
+    In a forward pass an exam only depends on the exams before it, so columns after a
+    person's last used exam (``mask`` True) can be dropped without changing that
+    person's likelihood. Running each group on its own trimmed width saves most of the
+    work when a few long series set the padded width.
+
+    Args:
+        mask: ``(N, K)``, True where an exam enters the likelihood.
+        edges: Upper widths of the groups; ``K`` is added as the last edge. A
+            person goes to the smallest edge at least as large as their need.
+            People with no used exam need width 1.
+
+    Returns:
+        List of ``(index, width)``: the people in each non-empty group (sorted
+        indices into the first axis) and the number of columns to keep for them
+        (``x[index][:, :width]``). Every person appears exactly once.
+    """
+    used = np.asarray(mask) > 0
+    k = used.shape[1]
+    need = np.where(used.any(1), k - np.argmax(used[:, ::-1], 1), 1)
+    out, lo = [], 0
+    for hi in sorted({int(e) for e in edges if 0 < int(e) < k} | {k}):
+        idx = np.flatnonzero((need > lo) & (need <= hi))
+        if idx.size:
+            out.append((idx, hi))
+        lo = hi
+    return out
 
 
 def split_gaps(time: np.ndarray, gap: np.ndarray, *, step: float = 1.0) -> dict[str, np.ndarray]:
