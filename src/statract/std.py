@@ -1,4 +1,4 @@
-"""Standard outputs from a TOML spec: Table One and Kaplan–Meier figures.
+"""Standard outputs from a TOML spec: Table One, Kaplan–Meier, regression and histograms.
 
 ``python -m statract.std std.toml`` reads the spec, the data under
 ``$STUDYDATA/$KAGE_STUDY/``, and writes into ``$KAGE_OUT`` (``kage run`` sets all three).
@@ -30,10 +30,29 @@ xmax = 5.0                                # optional
 time_step = 1.0                           # optional
 xlabel = "Years"
 ylabel = "Overall survival"
+# cause = 1                               # competing risks: event holds cause codes (0 = censored)
+
+[model.cox_os]                            # -> cox_os.csv (HR, CI, p, n, events), cox_os.webp (forest)
+type = "cox"                              # "cox" or "logistic"
+data = "cache/build/patients.parquet"
+time = "os_years"                         # cox
+event = "os_event"                        # cox
+# outcome = "complication"                # logistic: bool or 0/1
+predictors = ["age", "sex", "arm"]
+forest = true                             # default true
+xlabel = "Hazard ratio"
+
+[hist.age]                                # -> age.webp, age.csv (counts per bin)
+data = "cache/build/patients.parquet"
+column = "age"
+by = "arm"                                # optional
+bins = 20                                 # 2 to 50; edges are rounded, from the 1st to 99th percentile;
+                                          # sparse end bins are folded in (the ends hold the tails)
 ```
 
 Refused before anything is written: identifier-like columns, more than ``MAX_GROUPS``
-groups, a group (or the whole data) with fewer than ``k`` rows (``$KAGE_K``, default 10).
+groups or levels of a categorical predictor, a group or level (or the whole data) with
+fewer than ``k`` rows (``$KAGE_K``, default 10).
 """
 
 from __future__ import annotations
@@ -50,7 +69,8 @@ import polars as pl
 
 DEFAULT_K = 10
 MAX_GROUPS = 12
-KINDS = ("tableone", "km")
+KINDS = ("tableone", "km", "model", "hist")
+MAX_BINS = 50
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 DATA_SUFFIXES = (".parquet", ".csv")
 # Same idea as kagegate's check: column names that look like identifiers.
@@ -66,7 +86,9 @@ AGGS = (
 )
 _TABLEONE_KEYS = {"data", "by", "rows", "add_all", "add_pvalue", "add_smd"}
 _ROW_KEYS = {"column", "agg", "label"}
-_KM_KEYS = {"data", "time", "event", "by", "cdf", "xmax", "time_step", "xlabel", "ylabel"}
+_KM_KEYS = {"data", "time", "event", "by", "cdf", "cause", "xmax", "time_step", "xlabel", "ylabel"}
+_MODEL_KEYS = {"type", "data", "time", "event", "outcome", "predictors", "forest", "xlabel"}
+_HIST_KEYS = {"data", "column", "by", "bins", "xlabel"}
 
 
 class SpecError(ValueError):
@@ -134,7 +156,7 @@ def parse_spec(data: dict) -> list[Output]:
             seen.add(name)
             if not isinstance(t, dict):
                 raise SpecError(f"{where} must be a table")
-            parse = _tableone if kind == "tableone" else _km
+            parse = {"tableone": _tableone, "km": _km, "model": _model, "hist": _hist}[kind]
             outputs.append(Output(kind, name, parse(t, where)))
     if not outputs:
         raise SpecError("the spec defines no outputs")
@@ -176,17 +198,71 @@ def _km(t: dict, where: str) -> dict[str, Any]:
     unknown = set(t) - _KM_KEYS
     if unknown:
         raise SpecError(f"{where}: unknown keys {sorted(unknown)}")
+    cause = t.get("cause")
+    if cause is not None and (isinstance(cause, bool) or not isinstance(cause, int) or cause < 1):
+        raise SpecError(f"{where}.cause must be a cause code (1, 2, ...)")
+    cdf = cause is not None or _bool(t.get("cdf", False), f"{where}.cdf")
     return {
         "data": _data_path(t.get("data"), f"{where}.data"),
         "time": _column(t.get("time"), f"{where}.time"),
         "event": _column(t.get("event"), f"{where}.event"),
         "by": _column(t["by"], f"{where}.by") if "by" in t else None,
-        "cdf": _bool(t.get("cdf", False), f"{where}.cdf"),
+        "cdf": cdf,
+        "cause": cause,
         "xmax": _number(t["xmax"], f"{where}.xmax") if "xmax" in t else None,
         "time_step": _number(t["time_step"], f"{where}.time_step") if "time_step" in t else None,
         "xlabel": _str(t.get("xlabel", "Time"), f"{where}.xlabel"),
-        "ylabel": _str(t.get("ylabel", "Cumulative incidence" if t.get("cdf") else "Survival"),
+        "ylabel": _str(t.get("ylabel", "Cumulative incidence" if cdf else "Survival"),
                        f"{where}.ylabel"),
+    }
+
+
+def _model(t: dict, where: str) -> dict[str, Any]:
+    unknown = set(t) - _MODEL_KEYS
+    if unknown:
+        raise SpecError(f"{where}: unknown keys {sorted(unknown)}")
+    kind = t.get("type")
+    if kind not in ("cox", "logistic"):
+        raise SpecError(f"{where}.type must be 'cox' or 'logistic'")
+    preds = t.get("predictors")
+    if not isinstance(preds, list) or not preds:
+        raise SpecError(f"{where}.predictors must be a non-empty list")
+    opt: dict[str, Any] = {
+        "type": kind,
+        "data": _data_path(t.get("data"), f"{where}.data"),
+        "predictors": [_column(p, f"{where}.predictors") for p in preds],
+        "forest": _bool(t.get("forest", True), f"{where}.forest"),
+        "xlabel": _str(t.get("xlabel", "Hazard ratio" if kind == "cox" else "Odds ratio"),
+                       f"{where}.xlabel"),
+    }
+    if kind == "cox":
+        if "outcome" in t:
+            raise SpecError(f"{where}: cox takes time and event, not outcome")
+        opt["time"] = _column(t.get("time"), f"{where}.time")
+        opt["event"] = _column(t.get("event"), f"{where}.event")
+    else:
+        if "time" in t or "event" in t:
+            raise SpecError(f"{where}: logistic takes outcome, not time and event")
+        opt["outcome"] = _column(t.get("outcome"), f"{where}.outcome")
+    if len(set(opt["predictors"])) != len(opt["predictors"]):
+        raise SpecError(f"{where}.predictors: listed twice")
+    return opt
+
+
+def _hist(t: dict, where: str) -> dict[str, Any]:
+    unknown = set(t) - _HIST_KEYS
+    if unknown:
+        raise SpecError(f"{where}: unknown keys {sorted(unknown)}")
+    bins = t.get("bins", 20)
+    if isinstance(bins, bool) or not isinstance(bins, int) or not 2 <= bins <= MAX_BINS:
+        raise SpecError(f"{where}.bins must be an integer from 2 to {MAX_BINS}")
+    column = _column(t.get("column"), f"{where}.column")
+    return {
+        "data": _data_path(t.get("data"), f"{where}.data"),
+        "column": column,
+        "by": _column(t["by"], f"{where}.by") if "by" in t else None,
+        "bins": bins,
+        "xlabel": _str(t.get("xlabel", column), f"{where}.xlabel"),
     }
 
 
@@ -244,6 +320,35 @@ def write_tableone(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     return [csv_path, md_path]
 
 
+def _as_bool(df: pl.DataFrame, column: str, where: str) -> pl.Expr:
+    dtype = df.schema[column]
+    if dtype == pl.Boolean:
+        return pl.col(column)
+    if dtype.is_integer() and set(df[column].drop_nulls().unique().to_list()) <= {0, 1}:
+        return pl.col(column).cast(pl.Boolean)
+    raise SpecError(f"{where} must be bool or 0/1")
+
+
+def _check_levels(df: pl.DataFrame, columns: list[str], k: int, where: str) -> None:
+    """Categorical predictors: at most MAX_GROUPS levels, each with at least k rows."""
+    for c in columns:
+        dtype = df.schema[c]
+        if dtype.is_numeric() and dtype != pl.Boolean:
+            continue
+        sizes = df.group_by(c).len()["len"]
+        if sizes.len() > MAX_GROUPS:
+            raise SpecError(f"{where}: {c!r} has more than {MAX_GROUPS} levels")
+        if int(sizes.min()) < k:
+            raise SpecError(f"{where}: a level of {c!r} has fewer than {k} rows")
+
+
+def _save(fig: Any, path: Path) -> None:
+    import matplotlib.pyplot as plt
+
+    fig.savefig(path, format="webp", dpi=150, bbox_inches="tight", pil_kwargs={"quality": 80})
+    plt.close(fig)
+
+
 def km_ticks(time_max: float, xmax: float | None, time_step: float | None):
     """(axis end, step, ticks) shared by the figure and its table of numbers at risk."""
     import numpy as np
@@ -262,7 +367,6 @@ def write_km(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     import matplotlib
 
     matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
 
     from .viz.km import plot_survival
 
@@ -272,12 +376,14 @@ def write_km(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     df = _read(base, opt["data"], cols).filter(pl.col(time).is_not_null() & pl.col(event).is_not_null())
     where = f"km.{o.name}"
     dtype = df.schema[event]
-    if dtype == pl.Boolean:
-        pass
-    elif dtype.is_integer() and set(df[event].unique().to_list()) <= {0, 1}:
-        df = df.with_columns(pl.col(event).cast(pl.Boolean))
+    cause = opt["cause"]
+    if cause is not None:
+        if not dtype.is_integer():
+            raise SpecError(f"{where}.event must hold integer cause codes with cause =")
+        is_event = pl.col(event) == cause
     else:
-        raise SpecError(f"{where}.event must be bool or 0/1")
+        df = df.with_columns(_as_bool(df, event, f"{where}.event"))
+        is_event = pl.col(event)
     if not df.schema[time].is_numeric():
         raise SpecError(f"{where}.time must be numeric (for example years)")
     df = _check_groups(df, by, k, where)
@@ -287,7 +393,7 @@ def write_km(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     rows: list[dict[str, Any]] = []
     for g in groups:
         part = df if g is None else df.filter(pl.col(by) == g)
-        n, events = part.height, int(part[event].sum())
+        n, events = part.height, int(part.select(is_event.sum()).item())
         t = part[time]
         for x in ticks:
             rows.append({"group": "All" if g is None else str(g), "n": n, "events": events,
@@ -295,17 +401,125 @@ def write_km(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     csv_path, fig_path = out / f"{o.name}.csv", out / f"{o.name}.webp"
     pl.DataFrame(rows).write_csv(csv_path)
 
-    ax = plot_survival(df, time=time, status=event, hue=by, cdf=opt["cdf"],
+    ax = plot_survival(df, time=time, status=event, hue=by, cdf=opt["cdf"], cause=cause,
                        xmax=axis_max, time_step=step)
     ax.set_xlabel(opt["xlabel"])
     ax.set_ylabel(opt["ylabel"])
-    fig = ax.figure
-    fig.savefig(fig_path, format="webp", dpi=150, pil_kwargs={"quality": 80})
-    plt.close(fig)
+    _save(ax.figure, fig_path)
     return [fig_path, csv_path]
 
 
-WRITERS = {"tableone": write_tableone, "km": write_km}
+def write_model(o: Output, base: Path, out: Path, k: int) -> list[Path]:
+    opt = o.options
+    where = f"model.{o.name}"
+    preds = opt["predictors"]
+    ys = [opt["time"], opt["event"]] if opt["type"] == "cox" else [opt["outcome"]]
+    cols = list(dict.fromkeys(ys + preds))
+    df = _read(base, opt["data"], cols).drop_nulls(cols)
+    yname = ys[-1]
+    df = df.with_columns(_as_bool(df, yname, f"{where}.{'event' if opt['type'] == 'cox' else 'outcome'}"))
+    if df.height < k:
+        raise SpecError(f"{where}: fewer than {k} rows")
+    _check_levels(df, preds, k, where)
+    if opt["type"] == "cox":
+        from .surv.cox import cox_ph
+
+        fit = cox_ph(df, opt["time"], opt["event"], preds)
+    else:
+        from .models.fit import fit_glm
+
+        fit = fit_glm(df, opt["outcome"], preds, family="binomial")
+    tidy = (fit.tidy(exponentiate=True)
+            .filter(pl.col("term") != "(Intercept)")
+            .select("term", "estimate", "conf_low", "conf_high", "p_value")
+            .with_columns(n=pl.lit(df.height), events=pl.lit(int(df[yname].sum()))))
+    csv_path = out / f"{o.name}.csv"
+    tidy.write_csv(csv_path)
+    written = [csv_path]
+    if opt["forest"]:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from .viz.forest import plot_forest
+
+        fig_path = out / f"{o.name}.webp"
+        fig = plot_forest(tidy.drop("n", "events"), ratio=True, xlabel=opt["xlabel"])
+        _save(fig, fig_path)
+        written.insert(0, fig_path)
+    return written
+
+
+def hist_edges(lo: float, hi: float, bins: int):
+    """Edges on round numbers that cover [lo, hi] with about ``bins`` bins."""
+    import math
+
+    import numpy as np
+
+    if hi <= lo:
+        hi = lo + 1.0
+    raw = (hi - lo) / bins
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+    start = math.floor(lo / step) * step
+    stop = math.ceil(hi / step) * step
+    return np.arange(start, stop + step * 0.5, step)
+
+
+def write_hist(o: Output, base: Path, out: Path, k: int) -> list[Path]:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    opt = o.options
+    col, by = opt["column"], opt["by"]
+    where = f"hist.{o.name}"
+    df = _read(base, opt["data"], [col] + ([by] if by else [])).filter(pl.col(col).is_not_null())
+    if not df.schema[col].is_numeric():
+        raise SpecError(f"{where}.column must be numeric")
+    df = _check_groups(df, by, k, where)
+    # Edges from the 1st-99th percentiles, rounded, so no single value sets an edge.
+    lo, hi = df[col].quantile(0.01), df[col].quantile(0.99)
+    edges = hist_edges(float(lo), float(hi), opt["bins"])
+    groups = (df.group_by(by, maintain_order=True).len().sort(by)[by].to_list() if by else [None])
+    values = {g: (df if g is None else df.filter(pl.col(by) == g))[col].to_numpy().astype(float)
+              for g in groups}
+
+    def counts_for(e):
+        return {g: np.histogram(np.clip(v, e[0], e[-1]), bins=e)[0] for g, v in values.items()}
+
+    # Fold sparse end bins (1 to k-1 in any group) into their neighbours, so the tails do
+    # not hold the figure. The end bins then hold everything beyond them.
+    while len(edges) > 3:
+        c = counts_for(edges)
+        if any(0 < x[0] < k for x in c.values()):
+            edges = edges[1:]
+        elif any(0 < x[-1] < k for x in c.values()):
+            edges = edges[:-1]
+        else:
+            break
+    by_group = counts_for(edges)
+    rows: list[dict[str, Any]] = []
+    fig, ax = plt.subplots(figsize=(6, 4))
+    for g in groups:
+        counts = by_group[g]
+        label = "All" if g is None else str(g)
+        rows += [{"group": label, "bin_left": float(a), "bin_right": float(b), "n": int(c)}
+                 for a, b, c in zip(edges[:-1], edges[1:], counts)]
+        ax.stairs(counts, edges, label=None if g is None else label, fill=len(groups) == 1, alpha=0.8)
+    ax.set_xlabel(opt["xlabel"])
+    ax.set_ylabel("Count")
+    if by:
+        ax.legend(frameon=False)
+    ax.spines[["top", "right"]].set_visible(False)
+    csv_path, fig_path = out / f"{o.name}.csv", out / f"{o.name}.webp"
+    pl.DataFrame(rows).write_csv(csv_path)
+    _save(fig, fig_path)
+    return [fig_path, csv_path]
+
+
+WRITERS = {"tableone": write_tableone, "km": write_km, "model": write_model, "hist": write_hist}
 
 
 def run(spec: str | Path, *, studydata: Path, study: str, out: Path, k: int = DEFAULT_K,
