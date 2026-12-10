@@ -90,3 +90,72 @@ def test_main_needs_kage_env(tmp_path, monkeypatch, capsys):
         monkeypatch.delenv(var, raising=False)
     assert std.main([str(_spec(tmp_path, TABLE))]) == 2
     assert "kage run" in capsys.readouterr().err
+
+
+MORE = """
+[model.cox]
+type = "cox"
+data = "cache/p.parquet"
+time = "t"
+event = "ev"
+predictors = ["age", "sex", "arm"]
+
+[model.lr]
+type = "logistic"
+data = "cache/p.parquet"
+outcome = "ev"
+predictors = ["age", "sex"]
+forest = false
+
+[hist.age]
+data = "cache/p.parquet"
+column = "age"
+by = "arm"
+bins = 10
+
+[km.ci]
+data = "cache/p.parquet"
+time = "t"
+event = "ev"
+cause = 1
+"""
+
+
+def test_model_hist_and_cumulative_incidence(tmp_path):
+    sd = _data(tmp_path, n=300)
+    out = tmp_path / "out"
+    written, errors = std.run(_spec(tmp_path, MORE), studydata=sd, study="s1", out=out)
+    assert errors == []
+    assert sorted(p.name for p in written) == [
+        "age.csv", "age.webp", "ci.csv", "ci.webp", "cox.csv", "cox.webp", "lr.csv"]
+    cox = pl.read_csv(out / "cox.csv")
+    assert cox["term"].to_list() == ["age", "sexM", "armB"]
+    assert set(cox.columns) >= {"estimate", "conf_low", "conf_high", "p_value", "n", "events"}
+    assert "(Intercept)" not in pl.read_csv(out / "lr.csv")["term"].to_list()
+    hist = pl.read_csv(out / "age.csv")
+    # sparse end bins are folded in; edges are round numbers
+    ends = hist.group_by("group").agg(first=pl.col("n").first(), last=pl.col("n").last())
+    assert ends["first"].min() >= 10 and ends["last"].min() >= 10
+    assert all(float(x) % 1 == 0 for x in hist["bin_left"])
+
+
+def test_model_refuses_small_levels(tmp_path):
+    sd = _data(tmp_path, n=120)
+    df = pl.read_parquet(sd / "s1" / "cache" / "p.parquet")
+    df.with_columns(rare=pl.when(pl.int_range(pl.len()) < 3).then(pl.lit("x")).otherwise(pl.lit("y"))) \
+      .write_parquet(sd / "s1" / "cache" / "p.parquet")
+    spec = ('[model.m]\ntype = "cox"\ndata = "cache/p.parquet"\ntime = "t"\nevent = "ev"\n'
+            'predictors = ["age", "rare"]\n')
+    written, errors = std.run(_spec(tmp_path, spec), studydata=sd, study="s1", out=tmp_path / "o")
+    assert written == [] and "a level of 'rare' has fewer than 10 rows" in errors[0]
+
+
+@pytest.mark.parametrize("text, message", [
+    ('[model.x]\ntype = "ols"\ndata = "cache/p.parquet"\npredictors = ["age"]\n', "type"),
+    ('[model.x]\ntype = "cox"\ndata = "cache/p.parquet"\noutcome = "ev"\npredictors = ["age"]\n', "not outcome"),
+    ('[hist.x]\ndata = "cache/p.parquet"\ncolumn = "age"\nbins = 500\n', "bins"),
+    ('[km.x]\ndata = "cache/p.parquet"\ntime = "t"\nevent = "ev"\ncause = 0\n', "cause"),
+])
+def test_more_specs_refused(tmp_path, text, message):
+    with pytest.raises(std.SpecError, match=message):
+        std.load_spec(_spec(tmp_path, text))
