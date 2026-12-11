@@ -22,6 +22,16 @@ includes:
     dir: ./cox_retinopathy
     vars:
       STEM: cox_retinopathy
+  firth_strep:
+    taskfile: ./Taskfile.example.yml
+    dir: ./firth_strep
+    vars:
+      STEM: firth_strep
+  frailty_cgd:
+    taskfile: ./Taskfile.example.yml
+    dir: ./frailty_cgd
+    vars:
+      STEM: frailty_cgd
   glmm_epil:
     taskfile: ./Taskfile.example.yml
     dir: ./glmm_epil
@@ -42,6 +52,11 @@ includes:
     dir: ./lmm_pbcseq
     vars:
       STEM: lmm_pbcseq
+  lasso_pbc:
+    taskfile: ./Taskfile.example.yml
+    dir: ./lasso_pbc
+    vars:
+      STEM: lasso_pbc
   logit_indo:
     taskfile: ./Taskfile.example.yml
     dir: ./logit_indo
@@ -81,10 +96,13 @@ tasks:
       - task: cea_sicksicker:all
       - task: cif_pbc:all
       - task: cox_retinopathy:all
+      - task: firth_strep:all
+      - task: frailty_cgd:all
       - task: glmm_epil:all
       - task: htest_licorice:all
       - task: iptw_nhefs:all
       - task: lmm_pbcseq:all
+      - task: lasso_pbc:all
       - task: logit_indo:all
       - task: pred_support:all
       - task: psm_rhc:all
@@ -99,10 +117,13 @@ tasks:
       - task: cea_sicksicker:clear
       - task: cif_pbc:clear
       - task: cox_retinopathy:clear
+      - task: firth_strep:clear
+      - task: frailty_cgd:clear
       - task: glmm_epil:clear
       - task: htest_licorice:clear
       - task: iptw_nhefs:clear
       - task: lmm_pbcseq:clear
+      - task: lasso_pbc:clear
       - task: logit_indo:clear
       - task: pred_support:clear
       - task: psm_rhc:clear

@@ -1,0 +1,7 @@
+arm,condition,n,deaths,improved
+Control,Good,8,0,8
+Control,Fair,20,0,9
+Control,Poor,24,14,0
+Streptomycin,Good,8,0,8
+Streptomycin,Fair,17,0,14
+Streptomycin,Poor,30,4,16

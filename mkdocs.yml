@@ -193,12 +193,15 @@ nav:
           - 競合リスク解析: examples/cif_pbc.md
           - PH 検定と AFT モデル: examples/aft_rotterdam.md
           - クラスター頑健 Cox: examples/cox_retinopathy.md
+          - 変量効果つき Cox（フレイルティ）: examples/frailty_cgd.md
       - Regression and mixed models:
+          - 分離と Firth 法: examples/firth_strep.md
           - 多施設 RCT の混合ロジスティック: examples/logit_indo.md
           - てんかん RCT の計数 GLMM: examples/glmm_epil.md
           - 反復測定の線形混合モデル: examples/lmm_pbcseq.md
       - Prediction:
           - 予測モデルの較正と DCA: examples/pred_support.md
+          - LASSO の Cox 回帰: examples/lasso_pbc.md
       - Causal inference:
           - 傾向スコアマッチング: examples/psm_rhc.md
           - 逆確率重み付け（IPTW）: examples/iptw_nhefs.md
