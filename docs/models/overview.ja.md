@@ -20,7 +20,7 @@
 | 逆確率重み付け | `statract.models.weighting`、`statract.models.weighting_outcome` | WeightIt（`method="glm"`、`glm_weightit`）、cobalt の `bal.tab` と `love.plot` |
 | 加法モデル | `statract.models.gam` | mgcv。gaussian / binomial / poisson / gamma、`cr` / `tp` / `cc` / `ps` / `re`、テンソル、`ti`、`by`、重み、offset |
 | 条件付き推論木 | `statract.models.tree` | `partykit::ctree`。数値の応答、二次形式、Šidák 調整 |
-| 線形・一般化線形混合 | `statract.models.mixed` | `lmer` / `glmer` / `glmmTMB`。ガウスとガンマは lme-python（lme-rs）、二項・ポアソン・負の二項は自前の Laplace。ゼロ過剰とハードルも |
+| 線形・一般化線形混合 | `statract.models.mixed` | `lmer` / `glmer` / `glmmTMB`。ガウスは自前の profiled REML / ML、ガンマは lme-python（lme-rs）、二項・ポアソン・負の二項は自前の Laplace。ゼロ過剰とハードルも |
 | 加法混合 | `statract.models.gamm` | `gamm4`。平滑と変量切片を一つの GLMM で |
 | 多重代入 | `statract.models.impute` | `mice`（pmm / logreg / polyreg）と `pool` |
 | 予測の評価 | `statract.models.binary`、`statract.models.probability` | 較正、Brier、決定曲線、閾値。図は [Figures](../viz/overview.md) |
@@ -206,7 +206,7 @@ eta, se = fit.predict(frame, se=True)  # 人口平均。変量効果は 0
 
 ### 線形混合モデル
 
-`fit_mixed` は変量切片（と数値の変量傾き）の混合モデルの公開入口です。ガウスは `lmer(y ~ x + (1 | g))` に相当し、推定は lme-python（lme-rs）です。ガンマは `family=` で `glmer` 相当です。lme-python は `fit_mixed` を呼んだときに読みます。
+`fit_mixed` は変量切片（と数値の変量傾き）の混合モデルの公開入口です。ガウスは `lmer(y ~ x + (1 | g))` に相当し、`lmer` と同じく罰則付き最小二乗の profiled REML / ML で推定します（`engine="pls"`。`engine="lme"` で lme-python）。ガンマは `family=` で `glmer` 相当です。lme-python は `fit_mixed` を呼んだときに読みます。
 
 二項（logit リンク）、ポアソン、負の二項（`family="negative_binomial"`、分散 `mu + mu^2 / theta`）は自前の Laplace 近似で推定します（`engine="laplace"`、既定）。`glmmTMB(..., family=binomial / poisson / nbinom2)` と `glmer(..., nAGQ=)` に合わせています。二項の probit などは lme-python に回ります。率のモデルは `y ~ arm + offset(log(years)) + (1 | site)`、列で書くときは `offset="log_years"` です。変量切片 1 本なら `n_agq=9` などで適応的 Gauss–Hermite 求積になります。固定効果の分散は、全パラメータの Hessian の逆行列から取ります（glmmTMB と同じ）。負の二項の `theta` は `fit.theta` です。
 

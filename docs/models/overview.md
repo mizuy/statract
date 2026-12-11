@@ -20,7 +20,7 @@ This part covers estimation. Data is a Polars `DataFrame`, and result tables are
 | Inverse probability weighting | `statract.models.weighting`, `statract.models.weighting_outcome` | WeightIt (`method="glm"`, `glm_weightit`), `bal.tab` and `love.plot` from cobalt |
 | Additive models | `statract.models.gam` | mgcv. gaussian / binomial / poisson / gamma, `cr` / `tp` / `cc` / `ps` / `re`, tensors, `ti`, `by`, weights, offset |
 | Conditional inference trees | `statract.models.tree` | `partykit::ctree`. Numeric response, quadratic form, Šidák adjustment |
-| Linear and generalized linear mixed models | `statract.models.mixed` | `lmer` / `glmer` / `glmmTMB`. Gaussian and gamma use lme-python (lme-rs). Binomial, Poisson, and negative binomial use our own Laplace. Zero-inflated and hurdle models too |
+| Linear and generalized linear mixed models | `statract.models.mixed` | `lmer` / `glmer` / `glmmTMB`. Gaussian uses our own profiled REML / ML; gamma uses lme-python (lme-rs). Binomial, Poisson, and negative binomial use our own Laplace. Zero-inflated and hurdle models too |
 | Additive mixed models | `statract.models.gamm` | `gamm4`. Smooths and random intercepts in one GLMM |
 | Multiple imputation | `statract.models.impute` | `mice` (pmm / logreg / polyreg) and `pool` |
 | Prediction performance | `statract.models.binary`, `statract.models.probability` | Calibration, Brier, decision curves, thresholds. Figures are in [Figures](../viz/overview.md) |
@@ -206,7 +206,7 @@ It splits each smooth into a fixed null space and iid random effects (`mgcv::smo
 
 ### Linear mixed models
 
-`fit_mixed` is the public entry point for mixed models with random intercepts (and numeric random slopes). Gaussian corresponds to `lmer(y ~ x + (1 | g))` and is estimated with lme-python (lme-rs). Gamma via `family=` corresponds to `glmer`. lme-python is loaded when you call `fit_mixed`.
+`fit_mixed` is the public entry point for mixed models with random intercepts (and numeric random slopes). Gaussian corresponds to `lmer(y ~ x + (1 | g))` and is estimated by profiled REML or ML on penalized least squares (Bates et al. 2015), as `lmer` does (`engine="pls"`; `engine="lme"` uses lme-python). Gamma via `family=` corresponds to `glmer`. lme-python is loaded when you call `fit_mixed`.
 
 Binomial (logit link), Poisson, and negative binomial (`family="negative_binomial"`, variance `mu + mu^2 / theta`) are estimated with our own Laplace approximation (`engine="laplace"`, the default). They match `glmmTMB(..., family=binomial / poisson / nbinom2)` and `glmer(..., nAGQ=)`. Binomial with probit and other links goes to lme-python. A rate model is `y ~ arm + offset(log(years)) + (1 | site)`. With column names, use `offset="log_years"`. With a single random intercept, `n_agq=9` and similar values give adaptive Gauss–Hermite quadrature. The variance of the fixed effects comes from the inverse Hessian of all parameters (same as glmmTMB). The negative binomial `theta` is `fit.theta`.
 

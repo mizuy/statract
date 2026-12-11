@@ -2,7 +2,7 @@
 
 呼び方は Python の関数と列名です。同じ標本で R と数値が一致することを、`tests/r_oracle` の fixture で確認します。pytest の実行時に R は要りません。fixture の再生成は `task r-oracle` です（R と go-task が要ります）。`task r-oracle -- htest rms` のようにスクリプト名を渡すと、その分だけ作り直します。fixture を変えずに今の R の出力と比べるだけなら `task r-oracle:check` です（相対誤差 1e-4 以内なら ok）。
 
-使い方とモジュールの分け方は [Models](overview.md)、式の文法は [Wilkinson 式](formula.md) です。公開データでの秒数と最大誤差の一覧は [Benchmarks](benchmarks.md) です。ガウスの `lmer` は `fit_mixed`（既定エンジン lme-python）です。二項・ポアソン・負の二項の GLMM も同じ関数で、既定は自前の Laplace エンジンです。
+使い方とモジュールの分け方は [Models](overview.md)、式の文法は [Wilkinson 式](formula.md) です。公開データでの秒数と最大誤差の一覧は [Benchmarks](benchmarks.md) です。ガウスの `lmer` は `fit_mixed`（既定エンジンは自前の profiled REML / ML、`engine="pls"`）です。二項・ポアソン・負の二項の GLMM も同じ関数で、既定は自前の Laplace エンジンです。
 
 ## 役割の対応
 
@@ -81,7 +81,7 @@
 | 多重比較の補正 | `p.adjust` | `p_adjust` | holm、hochberg、hommel、bonferroni、BH、BY、fdr、none。欠測と `n` 指定 |
 | 比率の区間 | `prop.test(correct=FALSE)$conf.int`、`binom.test(...)$conf.int` | `proportion_ci(..., method="wilson" / "clopper-pearson")` | 下限と上限（rtol 1e-10）。既定の `method="wald"` は今までどおり |
 | 共線性 | `performance::check_collinearity` | `check_collinearity` | VIF、SE factor、許容度と区間 |
-| 線形混合 | `lmer`。`(1 \| g)` または `(1 + x \| g)`、REML または ML | `fit_mixed`（既定 `engine="lme"` = lme-python 0.2.6） | fixture `lmm.json` 3 標本: coef rel 最大約 1.9×10⁻⁴。pytest は coef 5e-4、SE 1e-3、RE 1e-2、σ² 5e-4、loglik atol 1e-5。STAR 公開スライス（2026-10-04）では lme の coef rel 最大 1.18×10⁻³（変量傾き 10,000 行）、ML 1,000 行は 7.41×10⁻⁴。mixedlm-rs extra は変量切片で旧 1e-6 級に近い |
+| 線形混合 | `lmer`。`(1 \| g)` または `(1 + x \| g)`、REML または ML | `fit_mixed`（既定 `engine="pls"`。Bates ほか（2015）の罰則付き最小二乗による profiled REML / ML を書き起こしたもの。lme4 のコードは読んでいない。`engine="lme"` で lme-python） | fixture `edge_cases.json` の `lmer` 4 例（1 行のグループ、分散 0 の境界、REML と ML）。係数 rtol 1e-5、SE と分散 rtol 1e-4、logLik rtol 1e-7。STAR 公開スライス（クラウド 2026-12-11）では係数の相対差が最大 8.2×10⁻⁵（変量傾き 10,000 行。lme-python は 1.2×10⁻³）、logLik は R 以上 |
 | ポアソン GLMM | `glmmTMB(..., family=poisson)`、`glmer(..., family=poisson, nAGQ=9)`。`offset(log(years))`、`(1 \| g)` と `(1 + x \| g)` | `fit_mixed(..., family="poisson")`（`engine="laplace"`）、`n_agq=` | fixture `glmm_count.json` 3 標本。係数 rtol 1e-4 / atol 2e-5（glmmTMB は自分の許容差で止まるので、こちらの対数尤度は常に同じか高い）、SE rtol 1e-4、対数尤度 atol 1e-6、変量効果の分散 rtol 1e-3。求積は glmer と係数 rtol 1e-4 |
 | 負の二項 GLMM | `glmmTMB(..., family=nbinom2)` | `fit_mixed(..., family="negative_binomial")` | 同じ 3 標本で係数、SE、対数尤度、分散、`theta`（rtol 1e-4） |
 | 二項 GLMM | `glmmTMB(..., family=binomial)`、`glmer(..., family=binomial, nAGQ=9)`。`(1 \| g)` と `(1 + x \| g)` | `fit_mixed(..., family="binomial")`（`engine="laplace"`）、`n_agq=` | fixture `glmm_binary_zero.json` 3 標本（変量切片、変量傾き、2〜3 行の小さいクラスタ多数）。許容差はポアソン GLMM と同じ。求積は glmer と係数 rtol 1e-4、分散 rtol 1e-3。fixture `glmm_binary_glmer.json`: glmer の Laplace と `nAGQ=25` で係数、SE、対数尤度、分散、MOR、`predict(re.form=NA)` の参照行。glmer は既定の `tolPwrss=1e-7` だと Laplace の対数尤度が約 1e-4 ずれるので、`tolPwrss=1e-13` の glmer とは係数 rtol 2e-6、SE rtol 2e-5、既定の glmer とは係数 rtol 1e-3、SE rtol 1e-2 |
