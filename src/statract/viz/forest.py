@@ -303,6 +303,9 @@ def _ratio_ticks(x0: float, x1: float) -> list[float]:
     if len(ticks) > 7:
         preferred = {0.01, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 5.0, 10.0, 20.0, 50.0, 100.0}
         ticks = [t for t in ticks if t in preferred or abs(np.log10(t) % 1.0) < 1e-9]
+    if len(ticks) > 7:
+        # Wide ranges (e.g. 0.03-10000): powers of ten only, so labels do not overlap.
+        ticks = [t for t in ticks if abs(np.log10(t) % 1.0) < 1e-9 or abs(np.log10(t) % 1.0 - 1.0) < 1e-9]
     if len(ticks) < 3:
         # Narrow ranges (e.g. per-unit HRs 0.93–1.0): fall back to linear "nice" steps.
         fine = MaxNLocator(nbins=6, steps=[1, 2, 2.5, 5, 10]).tick_values(x0, x1)

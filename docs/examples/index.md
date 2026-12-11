@@ -71,11 +71,33 @@
 
     [ドキュメント →](cox_retinopathy.md) · [コード](https://github.com/mizuy/statract/tree/main/examples/cox_retinopathy) · [解説 →](../learn/15_hierarchical.md)
 
+-   __[変量効果つき Cox（フレイルティ）](frailty_cgd.md)__ — `frailty_cgd` · coxme 型 Cox 混合 / 繰り返しイベント
+
+    ---
+
+    インターフェロン γ と慢性肉芽腫症の重症感染（施設と患者の変量効果）
+
+    **データ** — R `survival::cgd`（counting process 形式）  
+    **API** — `cox_mixed`（`(1|center)`、`(1|id)`、2 因子）、`cox_ph`（Andersen–Gill、`cluster(id)`）、`plot_survival`, `plot_forest`
+
+    [ドキュメント →](frailty_cgd.md) · [コード](https://github.com/mizuy/statract/tree/main/examples/frailty_cgd) · [解説 →](../learn/15_hierarchical.md)
+
 </div>
 
 ### 回帰と混合モデル {#regression}
 
 <div class="grid cards" markdown>
+
+-   __[分離が起きたロジスティック回帰と Firth 法](firth_strep.md)__ — `firth_strep` · 完全分離 / Firth 罰則付き尤度 / profile CI
+
+    ---
+
+    ストレプトマイシン RCT（MRC 1948）の 6 か月死亡
+
+    **データ** — `medicaldata::strep_tb`  
+    **API** — `fit_glm` binomial（比較）、`fit_firth`, `plot_forest`
+
+    [ドキュメント →](firth_strep.md) · [コード](https://github.com/mizuy/statract/tree/main/examples/firth_strep) · [解説 →](../learn/14_likelihood.md#separation)
 
 -   __[多施設 RCT の混合ロジスティック](logit_indo.md)__ — `logit_indo` · 施設 GLMM / MOR / 固定効果比較
 
@@ -126,6 +148,17 @@
     **API** — `fit_glm` binomial, `conditional_tree`, `plot_tree`, `roc_curve`, `roc_test`, `plot_roc`, `validate_logistic`, `calibrate_logistic`, `plot_calibration_curve`, `write_probability_artifacts`, `plot_calibration`, `plot_dca`, `binary_perf`, `threshold_tradeoff`, `plot_forest`
 
     [ドキュメント →](pred_support.md) · [コード](https://github.com/mizuy/statract/tree/main/examples/pred_support) · [解説 →](../learn/09_overfitting.md)
+
+-   __[LASSO の Cox 回帰](lasso_pbc.md)__ — `lasso_pbc` · 罰則付き Cox / 交差検証 / 選択の安定性
+
+    ---
+
+    原発性胆汁性胆管炎（PBC）の死亡予測に使う変数の選択
+
+    **データ** — R `survival::pbc`（試験参加例の完全ケース）  
+    **API** — `cv_penalized`（family="cox"）、`cox_ph`, ブートストラップでの選択頻度
+
+    [ドキュメント →](lasso_pbc.md) · [コード](https://github.com/mizuy/statract/tree/main/examples/lasso_pbc) · [解説 →](../learn/11_regularization.md)
 
 </div>
 
@@ -185,12 +218,15 @@
 | 競合リスク解析 | [cif_pbc](cif_pbc.md) | [examples/cif_pbc/](https://github.com/mizuy/statract/tree/main/examples/cif_pbc) |
 | PH 検定と AFT モデル | [aft_rotterdam](aft_rotterdam.md) | [examples/aft_rotterdam/](https://github.com/mizuy/statract/tree/main/examples/aft_rotterdam) |
 | クラスター頑健 Cox | [cox_retinopathy](cox_retinopathy.md) | [examples/cox_retinopathy/](https://github.com/mizuy/statract/tree/main/examples/cox_retinopathy) |
+| 変量効果つき Cox（フレイルティ） | [frailty_cgd](frailty_cgd.md) | [examples/frailty_cgd/](https://github.com/mizuy/statract/tree/main/examples/frailty_cgd) |
+| 分離が起きたロジスティック回帰と Firth 法 | [firth_strep](firth_strep.md) | [examples/firth_strep/](https://github.com/mizuy/statract/tree/main/examples/firth_strep) |
 | 多施設 RCT の混合ロジスティック | [logit_indo](logit_indo.md) | [examples/logit_indo/](https://github.com/mizuy/statract/tree/main/examples/logit_indo) |
 | 反復測定の線形混合モデル | [lmm_pbcseq](lmm_pbcseq.md) | [examples/lmm_pbcseq/](https://github.com/mizuy/statract/tree/main/examples/lmm_pbcseq) |
 | てんかん RCT の計数 GLMM | [glmm_epil](glmm_epil.md) | [examples/glmm_epil/](https://github.com/mizuy/statract/tree/main/examples/glmm_epil) |
 | 傾向スコアマッチング | [psm_rhc](psm_rhc.md) | [examples/psm_rhc/](https://github.com/mizuy/statract/tree/main/examples/psm_rhc) |
 | 治療の逆確率による重み付け（IPTW） | [iptw_nhefs](iptw_nhefs.md) | [examples/iptw_nhefs/](https://github.com/mizuy/statract/tree/main/examples/iptw_nhefs) |
 | 予測モデルの較正と DCA | [pred_support](pred_support.md) | [examples/pred_support/](https://github.com/mizuy/statract/tree/main/examples/pred_support) |
+| LASSO の Cox 回帰 | [lasso_pbc](lasso_pbc.md) | [examples/lasso_pbc/](https://github.com/mizuy/statract/tree/main/examples/lasso_pbc) |
 | Markov モデルの費用対効果分析 | [cea_sicksicker](cea_sicksicker.md) | [examples/cea_sicksicker/](https://github.com/mizuy/statract/tree/main/examples/cea_sicksicker) |
 
 ## API から探す {#api-index}
@@ -201,15 +237,19 @@
 | `t_test` / `wilcox_test` / `mcnemar_test` / `binom_test` / `prop_test` / `p_adjust` | [`htest_licorice`](htest_licorice.md) |
 | KM / log-rank / Cox / `plot_survival` | [`surv_colon`](surv_colon.md)（正本）、[`aft_rotterdam`](aft_rotterdam.md)、[`cox_retinopathy`](cox_retinopathy.md) |
 | Cox `cluster=` / `cluster(id)`（Lin–Wei sandwich） | [`cox_retinopathy`](cox_retinopathy.md) |
+| `cox_mixed`（Cox の変量効果、coxme 型フレイルティ） | [`frailty_cgd`](frailty_cgd.md) |
+| Andersen–Gill の繰り返しイベント Cox | [`frailty_cgd`](frailty_cgd.md) |
 | Aalen–Johansen / Fine–Gray | [`cif_pbc`](cif_pbc.md) |
 | `cumulative_incidence`（cuminc / Gray 検定）/ `fine_gray_regression`（crr） | [`cif_pbc`](cif_pbc.md) |
 | `standardize_cox`（stdReg2 の周辺生存曲線・RMST） | [`surv_colon`](surv_colon.md) |
 | `validate_cox` / `calibrate_cox`（rms の bootstrap 内部検証） | [`aft_rotterdam`](aft_rotterdam.md) |
 | `proportional_hazards_test` | [`aft_rotterdam`](aft_rotterdam.md)、[`surv_colon`](surv_colon.md)、[`cox_retinopathy`](cox_retinopathy.md) |
 | `accelerated_failure` | [`aft_rotterdam`](aft_rotterdam.md) |
+| `fit_firth`（完全分離、profile CI） | [`firth_strep`](firth_strep.md) |
 | 二項 GLMM / MOR / RE plot / `fit_mixed` | [`logit_indo`](logit_indo.md) |
 | `plot_forest`（HR / OR / OLS coef） | Cox・Fine–Gray・二項 GLM・IPTW OLS の各例 |
 | 較正 / DCA / Brier / `binary_perf` / `threshold_tradeoff` | [`pred_support`](pred_support.md) |
+| `cv_penalized` / LASSO Cox / 係数パス | [`lasso_pbc`](lasso_pbc.md) |
 | `conditional_tree`（ctree）と GLM の比較 / `plot_tree` | [`pred_support`](pred_support.md) |
 | `roc_curve` / `roc_test`（DeLong）/ `plot_roc` | [`pred_support`](pred_support.md) |
 | `validate_logistic` / `calibrate_logistic` / `plot_calibration_curve` | [`pred_support`](pred_support.md) |

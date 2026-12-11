@@ -1,0 +1,2 @@
+n_obs,log_likelihood,log_likelihood_null,statistic,df,p_value,iterations,converged
+107,-27.406439312711168,-45.77661558721131,36.740352549000285,2,1.051801564321338e-8,8,true
