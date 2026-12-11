@@ -94,7 +94,18 @@ MATCH_X = [
     "us_native",
     "hours_per_week",
 ]
-SURV_X = ["age", "sex", "num_co", "scoma", "meanbp", "hrt", "temp", "resp", "diabetes", "ca"]
+SURV_X = [
+    "age",
+    "sex",
+    "num_co",
+    "scoma",
+    "meanbp",
+    "hrt",
+    "temp",
+    "resp",
+    "diabetes",
+    "ca",
+]
 # rms-style logistic validation drops temp: statract's logistic fitter judges the
 # information matrix singular when temp (about 37, nearly constant) sits next to
 # the intercept (smallest singular value below 1e-7 x the largest entry), and
@@ -110,8 +121,31 @@ GLMM_FORMULA = {
     "poisson": "num_co ~ age + sex + meanbp + ca + (1 | dzgroup)",
     "negative_binomial": "slos ~ age + sex + num_co + meanbp + ca + (1 | dzgroup)",
 }
-MI_COLUMNS = ["hospdead", "age", "sex", "num_co", "meanbp", "hrt", "alb", "bili", "pafi", "wblc", "income4"]
-MI_X = ["age", "sex", "num_co", "meanbp", "hrt", "alb", "bili", "pafi", "wblc", "income4"]
+MI_COLUMNS = [
+    "hospdead",
+    "age",
+    "sex",
+    "num_co",
+    "meanbp",
+    "hrt",
+    "alb",
+    "bili",
+    "pafi",
+    "wblc",
+    "income4",
+]
+MI_X = [
+    "age",
+    "sex",
+    "num_co",
+    "meanbp",
+    "hrt",
+    "alb",
+    "bili",
+    "pafi",
+    "wblc",
+    "income4",
+]
 STAR_X = [
     "gender",
     "race",
@@ -206,63 +240,118 @@ def _split_labels(node, out: list[str]) -> None:
 
 
 def _with_treat(frame: pl.DataFrame) -> pl.DataFrame:
-    return frame.with_columns((pl.col("sex") == "Female").cast(pl.Float64).alias("treat"))
+    return frame.with_columns(
+        (pl.col("sex") == "Female").cast(pl.Float64).alias("treat")
+    )
 
 
 def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
     kind = task["kind"]
     option = task["option"]
-    record = {"id": task["id"], "slice": task["slice"], "n": frame.height, "error": None, "parts": {}}
+    record = {
+        "id": task["id"],
+        "slice": task["slice"],
+        "n": frame.height,
+        "error": None,
+        "parts": {},
+    }
     try:
         if kind == "ols":
             seconds, fit = _timed(lambda: fit_ols(frame, "hours_per_week", OLS_X))
-            record["parts"]["main"] = {**_fit_payload(fit, tests=True), "seconds": seconds}
+            record["parts"]["main"] = {
+                **_fit_payload(fit, tests=True),
+                "seconds": seconds,
+            }
         elif kind == "ols_w":
-            seconds, fit = _timed(lambda: fit_ols(frame, "hours_per_week", OLS_X, weights="fnlwgt"))
-            record["parts"]["main"] = {**_fit_payload(fit, tests=True), "seconds": seconds}
+            seconds, fit = _timed(
+                lambda: fit_ols(frame, "hours_per_week", OLS_X, weights="fnlwgt")
+            )
+            record["parts"]["main"] = {
+                **_fit_payload(fit, tests=True),
+                "seconds": seconds,
+            }
         elif kind == "glm_bin":
-            seconds, fit = _timed(lambda: fit_glm(frame, "income_gt_50k", GLM_X, family="binomial"))
-            record["parts"]["main"] = {**_fit_payload(fit, tests=False), "seconds": seconds}
+            seconds, fit = _timed(
+                lambda: fit_glm(frame, "income_gt_50k", GLM_X, family="binomial")
+            )
+            record["parts"]["main"] = {
+                **_fit_payload(fit, tests=False),
+                "seconds": seconds,
+            }
         elif kind == "glm_gamma":
-            seconds, fit = _timed(lambda: fit_glm(frame, "hours_per_week", OLS_X, family="gamma"))
-            record["parts"]["main"] = {**_fit_payload(fit, tests=False), "seconds": seconds}
+            seconds, fit = _timed(
+                lambda: fit_glm(frame, "hours_per_week", OLS_X, family="gamma")
+            )
+            record["parts"]["main"] = {
+                **_fit_payload(fit, tests=False),
+                "seconds": seconds,
+            }
         elif kind == "glm_pois":
             predictors = manifest["slices"][task["slice"]]["predictors"]
-            seconds, fit = _timed(lambda: fit_glm(frame, "cnt", predictors, family="poisson"))
-            record["parts"]["main"] = {**_fit_payload(fit, tests=False), "seconds": seconds}
+            seconds, fit = _timed(
+                lambda: fit_glm(frame, "cnt", predictors, family="poisson")
+            )
+            record["parts"]["main"] = {
+                **_fit_payload(fit, tests=False),
+                "seconds": seconds,
+            }
         elif kind == "hc":
             fit = fit_ols(frame, "hours_per_week", OLS_X)
             for hc_type in option["types"]:
-                seconds, cov = _timed(lambda hc_type=hc_type: hc_covariance(fit, hc_type))
-                record["parts"][hc_type] = {**_cov_payload(fit.names, cov), "seconds": seconds}
+                seconds, cov = _timed(
+                    lambda hc_type=hc_type: hc_covariance(fit, hc_type)
+                )
+                record["parts"][hc_type] = {
+                    **_cov_payload(fit.names, cov),
+                    "seconds": seconds,
+                }
         elif kind == "cl1":
             fit = fit_ols(frame, "read", STAR_X)
             seconds, cov = _timed(lambda: cluster_covariance(fit, "school", data=frame))
-            record["parts"]["main"] = {**_cov_payload(fit.names, cov), "seconds": seconds}
+            record["parts"]["main"] = {
+                **_cov_payload(fit.names, cov),
+                "seconds": seconds,
+            }
         elif kind == "cl2":
             fit = fit_ols(frame, "read", STAR_X)
-            seconds, cov = _timed(lambda: cluster_covariance(fit, ["school", "grade"], data=frame))
-            record["parts"]["main"] = {**_cov_payload(fit.names, cov), "seconds": seconds}
+            seconds, cov = _timed(
+                lambda: cluster_covariance(fit, ["school", "grade"], data=frame)
+            )
+            record["parts"]["main"] = {
+                **_cov_payload(fit.names, cov),
+                "seconds": seconds,
+            }
         elif kind == "nw":
             predictors = manifest["slices"][task["slice"]]["predictors"]
             fit = fit_ols(frame, "cnt", predictors)
             seconds, cov = _timed(lambda: newey_west_covariance(fit))
-            record["parts"]["main"] = {**_cov_payload(fit.names, cov), "seconds": seconds}
+            record["parts"]["main"] = {
+                **_cov_payload(fit.names, cov),
+                "seconds": seconds,
+            }
         elif kind == "wald":
             full = fit_ols(frame, "hours_per_week", OLS_X)
-            reduced = fit_ols(frame, "hours_per_week", [name for name in OLS_X if name != "us_native"])
+            reduced = fit_ols(
+                frame, "hours_per_week", [name for name in OLS_X if name != "us_native"]
+            )
             seconds, result = _timed(lambda: wald_test(full, reduced))
             record["parts"]["main"] = {**_test_payload(result), "seconds": seconds}
         elif kind == "lr":
             full = fit_ols(frame, "hours_per_week", OLS_X)
-            reduced = fit_ols(frame, "hours_per_week", [name for name in OLS_X if name != "us_native"])
+            reduced = fit_ols(
+                frame, "hours_per_week", [name for name in OLS_X if name != "us_native"]
+            )
             seconds, result = _timed(lambda: likelihood_ratio_test(full, reduced))
             record["parts"]["main"] = {**_test_payload(result), "seconds": seconds}
         elif kind == "bp":
             fit = fit_ols(frame, "hours_per_week", OLS_X)
             for studentize in option["studentize"]:
                 label = "student" if studentize else "raw"
-                seconds, result = _timed(lambda studentize=studentize: breusch_pagan_test(fit, studentize=studentize))
+                seconds, result = _timed(
+                    lambda studentize=studentize: breusch_pagan_test(
+                        fit, studentize=studentize
+                    )
+                )
                 record["parts"][label] = {**_test_payload(result), "seconds": seconds}
         elif kind == "reset":
             fit = fit_ols(frame, "hours_per_week", OLS_X)
@@ -271,55 +360,93 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
         elif kind == "dw":
             predictors = manifest["slices"][task["slice"]]["predictors"]
             fit = fit_ols(frame, "cnt", predictors)
-            seconds, result = _timed(lambda: durbin_watson_test(fit, alternative="greater"))
+            seconds, result = _timed(
+                lambda: durbin_watson_test(fit, alternative="greater")
+            )
             record["parts"]["main"] = {**_test_payload(result), "seconds": seconds}
         elif kind == "bg":
             predictors = manifest["slices"][task["slice"]]["predictors"]
             fit = fit_ols(frame, "cnt", predictors)
             for order in option["orders"]:
                 seconds, result = _timed(
-                    lambda order=order: breusch_godfrey_test(fit, order=order, distribution="chi2")
+                    lambda order=order: breusch_godfrey_test(
+                        fit, order=order, distribution="chi2"
+                    )
                 )
-                record["parts"][str(order)] = {**_test_payload(result), "seconds": seconds}
+                record["parts"][str(order)] = {
+                    **_test_payload(result),
+                    "seconds": seconds,
+                }
         elif kind in {"km", "km_sex", "na"}:
             times = manifest["km_times"]
             by = "sex" if kind == "km_sex" else None
             curve_kind = "nelson_aalen" if kind == "na" else "kaplan_meier"
 
             def _curve(by=by, curve_kind=curve_kind):
-                fitted = survival_curve(frame, "d_time", "death", by, kind=curve_kind, confidence="log")
+                fitted = survival_curve(
+                    frame, "d_time", "death", by, kind=curve_kind, confidence="log"
+                )
                 return _curve_payload(fitted, times)
 
             seconds, payload = _timed(_curve)
             record["parts"]["main"] = {**payload, "seconds": seconds}
         elif kind == "lrk":
-            specs = (("rho0", {"rho": 0.0}), ("rho1", {"rho": 1.0}), ("strata", {"rho": 0.0, "strata": "ca"}))
+            specs = (
+                ("rho0", {"rho": 0.0}),
+                ("rho1", {"rho": 1.0}),
+                ("strata", {"rho": 0.0, "strata": "ca"}),
+            )
             for label, kwargs in specs:
-                seconds, result = _timed(lambda kwargs=kwargs: log_rank(frame, "d_time", "death", "sex", **kwargs))
+                seconds, result = _timed(
+                    lambda kwargs=kwargs: log_rank(
+                        frame, "d_time", "death", "sex", **kwargs
+                    )
+                )
                 record["parts"][label] = {**_test_payload(result), "seconds": seconds}
         elif kind == "cox":
             strata = "dzgroup" if option["strata"] else None
             ties = option["ties"]
-            seconds, fit = _timed(lambda: cox_ph(frame, "d_time", "death", SURV_X, strata=strata, ties=ties))
-            record["parts"]["main"] = {**_fit_payload(fit, tests=False), "seconds": seconds}
+            seconds, fit = _timed(
+                lambda: cox_ph(
+                    frame, "d_time", "death", SURV_X, strata=strata, ties=ties
+                )
+            )
+            record["parts"]["main"] = {
+                **_fit_payload(fit, tests=False),
+                "seconds": seconds,
+            }
         elif kind == "aft":
             distribution = option["distribution"]
             seconds, fit = _timed(
-                lambda: accelerated_failure(frame, "d_time", "death", SURV_X, distribution=distribution)
+                lambda: accelerated_failure(
+                    frame, "d_time", "death", SURV_X, distribution=distribution
+                )
             )
-            record["parts"]["main"] = {**_fit_payload(fit, tests=False), "seconds": seconds}
+            record["parts"]["main"] = {
+                **_fit_payload(fit, tests=False),
+                "seconds": seconds,
+            }
         elif kind == "match":
             treated = _with_treat(frame)
             distance = option["distance"]
 
             def _match(distance=distance):
                 if distance == "exact":
-                    matched = match_sample(treated, "treat", ["race"], method="exact", exact=["race"])
+                    matched = match_sample(
+                        treated, "treat", ["race"], method="exact", exact=["race"]
+                    )
                 elif distance == "cem":
-                    matched = match_sample(treated, "treat", MATCH_X, method="cem", cutpoints="sturges")
+                    matched = match_sample(
+                        treated, "treat", MATCH_X, method="cem", cutpoints="sturges"
+                    )
                 else:
                     matched = match_sample(
-                        treated, "treat", MATCH_X, method="nearest", distance=distance, order="data"
+                        treated,
+                        "treat",
+                        MATCH_X,
+                        method="nearest",
+                        distance=distance,
+                        order="data",
                     )
                 payload = {"weights": [float(v) for v in matched.weights]}
                 # Exact and CEM compare weights. The subclass product is not part of that check.
@@ -329,10 +456,17 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
                     pairs = matched.pairs()
                     payload["pairs"] = sorted(
                         (int(a), int(b))
-                        for a, b in zip(pairs["treated"].to_list(), pairs["control"].to_list(), strict=True)
+                        for a, b in zip(
+                            pairs["treated"].to_list(),
+                            pairs["control"].to_list(),
+                            strict=True,
+                        )
                     )
                 if distance == "logit":
-                    smd = matched.balance().filter(pl.col("term") == "age")["smd_matched"][0]
+                    # MatchIt standardizes the ATT SMD by the treated SD.
+                    smd = matched.balance(sd_denominator="treated").filter(
+                        pl.col("term") == "age"
+                    )["smd_matched"][0]
                     payload["smd_age"] = float(smd)
                 return payload
 
@@ -352,7 +486,11 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
             groups = "student" if option["slopes"] else "class_id"
             slopes = ["grade"] if option["slopes"] else None
             method = option["method"]
-            seconds, fit = _timed(lambda: fit_mixed(frame, "read", STAR_X, groups=groups, slopes=slopes, method=method))
+            seconds, fit = _timed(
+                lambda: fit_mixed(
+                    frame, "read", STAR_X, groups=groups, slopes=slopes, method=method
+                )
+            )
             se = np.sqrt(np.clip(np.diag(fit.covariance), 0, None))
             record["parts"]["main"] = {
                 "terms": list(fit.names),
@@ -368,7 +506,9 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
         elif kind == "ttest":
             x, y = _by_outcome(frame, "meanbp")
             for label, equal in (("welch", False), ("pooled", True)):
-                seconds, result = _timed(lambda equal=equal: t_test(x, y, var_equal=equal))
+                seconds, result = _timed(
+                    lambda equal=equal: t_test(x, y, var_equal=equal)
+                )
                 record["parts"][label] = {**_htest_payload(result), "seconds": seconds}
         elif kind == "wilcox":
             x, y = _by_outcome(frame, "meanbp")
@@ -385,11 +525,18 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
             raw = [t_test(*_by_outcome(frame, name)).p_value for name in HTEST_X]
             for method in option["methods"]:
                 seconds, adjusted = _timed(lambda method=method: p_adjust(raw, method))
-                record["parts"][method] = {"adjusted": [float(v) for v in adjusted], "seconds": seconds}
+                record["parts"][method] = {
+                    "adjusted": [float(v) for v in adjusted],
+                    "seconds": seconds,
+                }
         elif kind == "roc":
             truth = frame["hospdead"]
-            score1 = fit_glm(frame, "hospdead", SURV_X, family="binomial").predict(kind="link")
-            score2 = fit_glm(frame, "hospdead", ROC_X2, family="binomial").predict(kind="link")
+            score1 = fit_glm(frame, "hospdead", SURV_X, family="binomial").predict(
+                kind="link"
+            )
+            score2 = fit_glm(frame, "hospdead", ROC_X2, family="binomial").predict(
+                kind="link"
+            )
 
             def _roc():
                 r1 = roc_curve(truth, score1)
@@ -409,31 +556,50 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
             b = int(option["B"])
             seed = manifest["seed"]
             if kind == "val_lrm":
-                seconds, table = _timed(lambda: validate_logistic(frame, "hospdead", LRM_X, B=b, seed=seed))
+                seconds, table = _timed(
+                    lambda: validate_logistic(frame, "hospdead", LRM_X, B=b, seed=seed)
+                )
             else:
-                seconds, table = _timed(lambda: validate_cox(frame, "d_time", "death", SURV_X, B=b, seed=seed))
+                seconds, table = _timed(
+                    lambda: validate_cox(
+                        frame, "d_time", "death", SURV_X, B=b, seed=seed
+                    )
+                )
             record["parts"]["main"] = {
                 "terms": table["index"].to_list(),
                 "index_orig": [float(v) for v in table["index_orig"].to_list()],
                 # Bootstrap columns are kept for reading only; the resamples differ from R.
-                "index_corrected": [float(v) for v in table["index_corrected"].to_list()],
+                "index_corrected": [
+                    float(v) for v in table["index_corrected"].to_list()
+                ],
                 "seconds": seconds,
             }
         elif kind == "cal_lrm":
             b = int(option["B"])
             seconds, cal = _timed(
-                lambda: calibrate_logistic(frame, "hospdead", LRM_X, B=b, seed=manifest["seed"])
+                lambda: calibrate_logistic(
+                    frame, "hospdead", LRM_X, B=b, seed=manifest["seed"]
+                )
             )
             record["parts"]["main"] = {
                 "predy": [float(v) for v in cal.table["predy"].to_list()],
-                "calibrated_orig": [float(v) for v in cal.table["calibrated_orig"].to_list()],
+                "calibrated_orig": [
+                    float(v) for v in cal.table["calibrated_orig"].to_list()
+                ],
                 "seconds": seconds,
             }
         elif kind == "cal_cph":
             b = int(option["B"])
             seconds, cal = _timed(
                 lambda: calibrate_cox(
-                    frame, "d_time", "death", SURV_X, u=float(option["u"]), m=int(option["m"]), B=b, seed=manifest["seed"]
+                    frame,
+                    "d_time",
+                    "death",
+                    SURV_X,
+                    u=float(option["u"]),
+                    m=int(option["m"]),
+                    B=b,
+                    seed=manifest["seed"],
                 )
             )
             record["parts"]["main"] = {
@@ -445,11 +611,15 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
             formula = "Surv(d_time, death) ~ " + " + ".join(STD_COX_X)
             times = manifest["km_times"]
             seconds, fit = _timed(
-                lambda: standardize_cox(frame, formula, values={exposure: option["values"]}, times=times)
+                lambda: standardize_cox(
+                    frame, formula, values={exposure: option["values"]}, times=times
+                )
             )
             record["parts"]["main"] = {
                 "estimate": np.asarray(fit.estimates, dtype=float).ravel().tolist(),
-                "cov": np.concatenate([np.asarray(c, dtype=float).ravel() for c in fit.covariances]).tolist(),
+                "cov": np.concatenate(
+                    [np.asarray(c, dtype=float).ravel() for c in fit.covariances]
+                ).tolist(),
                 "seconds": seconds,
             }
         elif kind == "cuminc":
@@ -457,7 +627,9 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
             specs = (("main", None), ("strata", "ca"))
             for label, strata in specs:
                 seconds, fit = _timed(
-                    lambda strata=strata: cumulative_incidence(frame, "d_time", "cause", "sex", strata=strata)
+                    lambda strata=strata: cumulative_incidence(
+                        frame, "d_time", "cause", "sex", strata=strata
+                    )
                 )
                 tests = fit.tests.sort("cause")
                 part = {
@@ -466,15 +638,21 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
                     "seconds": seconds,
                 }
                 if strata is None:
-                    table = fit.at(times).with_columns(
-                        (pl.col("group") + " " + pl.col("cause")).alias("key")
-                    ).sort(["key", "time"])
+                    table = (
+                        fit.at(times)
+                        .with_columns(
+                            (pl.col("group") + " " + pl.col("cause")).alias("key")
+                        )
+                        .sort(["key", "time"])
+                    )
                     part["estimate"] = [float(v) for v in table["estimate"].to_list()]
                     part["variance"] = [float(v) for v in table["variance"].to_list()]
                 record["parts"][label] = part
         elif kind == "crr":
             seconds, fit = _timed(
-                lambda: fine_gray_regression(frame, "d_time", "cause", SURV_X, cause=option["cause"])
+                lambda: fine_gray_regression(
+                    frame, "d_time", "cause", SURV_X, cause=option["cause"]
+                )
             )
             record["parts"]["main"] = {
                 "terms": list(fit.names),
@@ -510,7 +688,9 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
         elif kind == "glmm":
             family = option["family"]
             formula = GLMM_FORMULA[family]
-            seconds, fit = _timed(lambda: fit_mixed(frame, formula, family=family, engine="laplace"))
+            seconds, fit = _timed(
+                lambda: fit_mixed(frame, formula, family=family, engine="laplace")
+            )
             payload = {
                 "terms": list(fit.names),
                 "coef": [float(v) for v in fit.coefficients],
@@ -542,15 +722,21 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
 
             def _mice():
                 imputed = impute_chained(work, m=m, n_iter=maxit, seed=manifest["seed"])
-                pooled = imputed.pool(lambda d: fit_glm(d, "hospdead", MI_X, family="binomial"))
+                pooled = imputed.pool(
+                    lambda d: fit_glm(d, "hospdead", MI_X, family="binomial")
+                )
                 return imputed, pooled
 
             seconds, (imputed, pooled) = _timed(_mice, option.get("repeats"))
             record["parts"]["main"] = {
                 # Only the deterministic parts are compared: which columns are
                 # imputed, by which method, and how many cells. The draws differ.
-                "methods": sorted(f"{name}:{method}" for name, method in imputed.methods.items()),
-                "nmis": [int(imputed.missing[name]) for name in sorted(imputed.missing)],
+                "methods": sorted(
+                    f"{name}:{method}" for name, method in imputed.methods.items()
+                ),
+                "nmis": [
+                    int(imputed.missing[name]) for name in sorted(imputed.missing)
+                ],
                 "pooled_terms": pooled["term"].to_list(),
                 "pooled_estimate": [float(v) for v in pooled["estimate"].to_list()],
                 "seconds": seconds,
@@ -565,10 +751,15 @@ def run_task(task: dict, frame: pl.DataFrame, manifest: dict) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", nargs="+", default=None, help="run only these task IDs")
+    parser.add_argument(
+        "--task", nargs="+", default=None, help="run only these task IDs"
+    )
     args = parser.parse_args()
     manifest = json.loads((CACHE / "prepared" / "manifest.json").read_text())
-    frames = {name: pl.read_parquet(info["parquet"]) for name, info in manifest["slices"].items()}
+    frames = {
+        name: pl.read_parquet(info["parquet"])
+        for name, info in manifest["slices"].items()
+    }
     out = []
     for task in manifest["tasks"]:
         if args.task is not None and task["id"] not in args.task:

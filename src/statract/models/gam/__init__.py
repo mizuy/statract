@@ -259,7 +259,8 @@ def gam(
         return _reml(np.exp(log_sp), design, y, pen, mp)[0]
 
     opt = minimize_scalar(reml, bounds=(-8, 12), method="bounded", options={"xatol": 1e-8})
-    sp = float(np.exp(opt.x))
+    log_sp = _newton_polish(reml, float(opt.x), lower=-8.0, upper=12.0)
+    sp = float(np.exp(log_sp))
     score, beta, sig2, edf = _reml(sp, design, y, pen, mp)
     xtx = design.T @ design
     cov = sig2 * np.linalg.pinv(xtx + sp * pen)
@@ -284,6 +285,36 @@ def gam(
     fit._q2 = q2
     fit._column = spec.column
     return fit
+
+
+def _newton_polish(f, x: float, *, lower: float, upper: float, h: float = 1e-4, steps: int = 3) -> float:
+    """Refine a 1-D minimum with Newton steps on central differences.
+
+    Brent's search compares function values, so on a flat REML surface it can
+    only place the minimum to about sqrt(machine eps) relative to the curvature
+    (about 1e-6 on log(sp)). The score change there is below its rounding
+    noise, so a step is judged by the gradient instead, as mgcv's Newton
+    search does: it is kept when it is small and the gradient shrinks.
+    """
+
+    def slope(at: float) -> tuple[float, float]:
+        f_plus, f_mid, f_minus = f(at + h), f(at), f(at - h)
+        return (f_plus - f_minus) / (2 * h), (f_plus - 2 * f_mid + f_minus) / h**2
+
+    if not lower + 2 * h < x < upper - 2 * h:
+        return x
+    grad, hess = slope(x)
+    for _ in range(steps):
+        if not np.isfinite(hess) or hess <= 0:
+            break
+        step = -grad / hess
+        if abs(step) > h or abs(step) < 1e-12:
+            break
+        new_grad, new_hess = slope(x + step)
+        if abs(new_grad) >= abs(grad):
+            break
+        x, grad, hess = x + step, new_grad, new_hess
+    return x
 
 
 def _reml(sp: float, design: np.ndarray, y: np.ndarray, penalty: np.ndarray, mp: int):

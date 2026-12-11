@@ -138,10 +138,14 @@ def test_subclass_cutpoints_from_focal_group_right_closed():
     assert ate.tolist() == [1, 1, 2, 2, 2, 1, 1, 2]
 
 
-def test_cem_bins_right_closed():
+def test_cem_bins_follow_matchit_find_interval():
+    # MatchIt: findInterval(x, c(-Inf, cutpoints, Inf)); R gives 2 2 3 3 4.
     values = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
     codes = _coarsen(values, np.array([0.0, 2.0, 4.0]))
-    assert codes.tolist() == [1, 1, 1, 2, 2]
+    assert codes.tolist() == [2, 2, 3, 3, 4]
+    # Number of bins: seq(min, max, length = 4), outer edges to +-Inf; R gives 1 1 2 2 3 3 3.
+    values = np.array([0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0])
+    assert _coarsen(values, 3).tolist() == [1, 1, 2, 2, 3, 3, 3]
 
 
 # --- htest / RESET ---------------------------------------------------------------

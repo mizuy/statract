@@ -971,16 +971,20 @@ def _coarsen(values: np.ndarray, bins) -> np.ndarray:
             n_bins = max(int(np.ceil((values.max() - values.min()) / width)), 1)
         else:
             raise ValueError("cutpoints string must be sturges or scott")
-        edges = np.linspace(values.min(), values.max(), n_bins + 1)
-    elif isinstance(bins, (int, np.integer)):
-        edges = np.linspace(values.min(), values.max(), int(bins) + 1)
     else:
-        edges = np.asarray(bins, dtype=float)
-    edges = edges.astype(float).copy()
-    edges[0] = -np.inf
-    edges[-1] = np.inf
-    # Right-closed bins, as ``cut()``: edges[i - 1] < v <= edges[i].
-    return np.searchsorted(edges, values, side="left")
+        n_bins = int(bins) if isinstance(bins, (int, np.integer)) else None
+    if n_bins is not None:
+        # n equal-width bins over the range; the outer edges become +-inf.
+        edges = np.linspace(values.min(), values.max(), n_bins + 1)
+        edges[0] = -np.inf
+        edges[-1] = np.inf
+    else:
+        # Given cut points are all kept; -inf and +inf are added outside them.
+        inner = np.unique(np.asarray(bins, dtype=float))
+        edges = np.concatenate(([-np.inf], inner, [np.inf]))
+    # Left-closed bins, as MatchIt's ``findInterval(x, breaks)``:
+    # edges[i - 1] <= v < edges[i].
+    return np.searchsorted(edges, values, side="right")
 
 
 def _missing_mask(series: pl.Series) -> np.ndarray:
