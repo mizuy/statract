@@ -1,4 +1,4 @@
-"""Standard outputs from a TOML spec: Table One, Kaplan–Meier, regression and histograms.
+"""Standard outputs from a TOML spec: Table One, Kaplan–Meier, regression, propensity scores, histograms.
 
 ``python -m statract.std std.toml`` reads the spec, the data under
 ``$STUDYDATA/$KAGE_STUDY/``, and writes into ``$KAGE_OUT`` (``kage run`` sets all three).
@@ -33,7 +33,7 @@ ylabel = "Overall survival"
 # cause = 1                               # competing risks: event holds cause codes (0 = censored)
 
 [model.cox_os]                            # -> cox_os.csv (HR, CI, p, n, events), cox_os.webp (forest)
-type = "cox"                              # "cox" or "logistic"
+type = "cox"                              # "cox", "logistic" or "fine_gray"
 data = "cache/build/patients.parquet"
 time = "os_years"                         # cox
 event = "os_event"                        # cox
@@ -41,6 +41,27 @@ event = "os_event"                        # cox
 predictors = ["age", "sex", "arm"]
 forest = true                             # default true
 xlabel = "Hazard ratio"
+# splines = ["age"]                       # restricted cubic spline for these numeric predictors
+# knots = 4                               # 3 to 7; each spline also writes cox_os_age.csv and .webp
+
+[model.relapse]                           # -> relapse.csv, relapse.webp (subdistribution HR)
+type = "fine_gray"                        # competing risks: event holds cause codes (0 = censored)
+data = "cache/build/patients.parquet"
+time = "years"
+event = "status"
+cause = 1                                 # default 1
+predictors = ["age", "arm"]
+
+[ps.psm]                                  # -> psm.csv (SMD before and after), psm.webp (Love plot),
+data = "cache/build/patients.parquet"     #    psm_n.csv (n and effective n per arm)
+treatment = "arm"                         # bool or 0/1, or a column with `treated`
+treated = "B"                             # optional: this value is the treated arm
+covariates = ["age", "sex", "stage"]
+method = "match"                          # "match" (1:1 nearest, logit caliper) or "iptw"
+caliper = 0.2                             # match: SDs of the logit of the score (default 0.2)
+# estimand = "ATE"                        # iptw: "ATE" (default), "ATT" or "ATO"; match is ATT
+time = "os_years"                         # optional outcome -> psm_effect.csv:
+event = "os_event"                        #   time + event: Cox HR; outcome (bool or 0/1): OR
 
 [hist.age]                                # -> age.webp, age.csv (counts per bin)
 data = "cache/build/patients.parquet"
@@ -52,7 +73,10 @@ bins = 20                                 # 2 to 50; edges are rounded, from the
 
 Refused before anything is written: identifier-like columns, more than ``MAX_GROUPS``
 groups or levels of a categorical predictor, a group or level (or the whole data) with
-fewer than ``k`` rows (``$KAGE_K``, default 10).
+fewer than ``k`` rows (``$KAGE_K``, default 10). A spline needs ``20 * k`` rows, so the
+curve, drawn from the 5th to the 95th percentile, has at least ``k`` rows beyond each end.
+Propensity outputs need ``k`` rows in each arm before and after matching. They write no
+per-row values (scores, weights, or pairs).
 """
 
 from __future__ import annotations
@@ -61,7 +85,7 @@ import os
 import re
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +93,11 @@ import polars as pl
 
 DEFAULT_K = 10
 MAX_GROUPS = 12
-KINDS = ("tableone", "km", "model", "hist")
+KINDS = ("tableone", "km", "model", "ps", "hist")
+MODEL_TYPES = ("cox", "logistic", "fine_gray")
+ESTIMANDS = ("ATE", "ATT", "ATO")
+SPLINE_ROWS = 20  # a spline needs SPLINE_ROWS * k rows: k beyond each end of the 5th-95th curve
+CURVE_POINTS = 50
 MAX_BINS = 50
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 DATA_SUFFIXES = (".parquet", ".csv")
@@ -87,7 +115,10 @@ AGGS = (
 _TABLEONE_KEYS = {"data", "by", "rows", "add_all", "add_pvalue", "add_smd"}
 _ROW_KEYS = {"column", "agg", "label"}
 _KM_KEYS = {"data", "time", "event", "by", "cdf", "cause", "xmax", "time_step", "xlabel", "ylabel"}
-_MODEL_KEYS = {"type", "data", "time", "event", "outcome", "predictors", "forest", "xlabel"}
+_MODEL_KEYS = {"type", "data", "time", "event", "cause", "outcome", "predictors", "forest", "xlabel",
+               "splines", "knots"}
+_PS_KEYS = {"data", "treatment", "treated", "covariates", "method", "estimand", "caliper",
+            "outcome", "time", "event", "xlabel"}
 _HIST_KEYS = {"data", "column", "by", "bins", "xlabel"}
 
 
@@ -156,7 +187,7 @@ def parse_spec(data: dict) -> list[Output]:
             seen.add(name)
             if not isinstance(t, dict):
                 raise SpecError(f"{where} must be a table")
-            parse = {"tableone": _tableone, "km": _km, "model": _model, "hist": _hist}[kind]
+            parse = {"tableone": _tableone, "km": _km, "model": _model, "ps": _ps, "hist": _hist}[kind]
             outputs.append(Output(kind, name, parse(t, where)))
     if not outputs:
         raise SpecError("the spec defines no outputs")
@@ -199,8 +230,8 @@ def _km(t: dict, where: str) -> dict[str, Any]:
     if unknown:
         raise SpecError(f"{where}: unknown keys {sorted(unknown)}")
     cause = t.get("cause")
-    if cause is not None and (isinstance(cause, bool) or not isinstance(cause, int) or cause < 1):
-        raise SpecError(f"{where}.cause must be a cause code (1, 2, ...)")
+    if cause is not None:
+        cause = _cause(cause, f"{where}.cause")
     cdf = cause is not None or _bool(t.get("cdf", False), f"{where}.cdf")
     return {
         "data": _data_path(t.get("data"), f"{where}.data"),
@@ -217,35 +248,104 @@ def _km(t: dict, where: str) -> dict[str, Any]:
     }
 
 
+def _cause(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise SpecError(f"{where} must be a cause code (1, 2, ...)")
+    return value
+
+
+def _columns(value: Any, where: str) -> list[str]:
+    if not isinstance(value, list) or not value:
+        raise SpecError(f"{where} must be a non-empty list")
+    names = [_column(v, where) for v in value]
+    if len(set(names)) != len(names):
+        raise SpecError(f"{where}: listed twice")
+    return names
+
+
+_XLABELS = {"cox": "Hazard ratio", "logistic": "Odds ratio", "fine_gray": "Subdistribution hazard ratio"}
+
+
 def _model(t: dict, where: str) -> dict[str, Any]:
     unknown = set(t) - _MODEL_KEYS
     if unknown:
         raise SpecError(f"{where}: unknown keys {sorted(unknown)}")
     kind = t.get("type")
-    if kind not in ("cox", "logistic"):
-        raise SpecError(f"{where}.type must be 'cox' or 'logistic'")
-    preds = t.get("predictors")
-    if not isinstance(preds, list) or not preds:
-        raise SpecError(f"{where}.predictors must be a non-empty list")
+    if kind not in MODEL_TYPES:
+        raise SpecError(f"{where}.type must be one of {', '.join(MODEL_TYPES)}")
     opt: dict[str, Any] = {
         "type": kind,
         "data": _data_path(t.get("data"), f"{where}.data"),
-        "predictors": [_column(p, f"{where}.predictors") for p in preds],
+        "predictors": _columns(t.get("predictors"), f"{where}.predictors"),
         "forest": _bool(t.get("forest", True), f"{where}.forest"),
-        "xlabel": _str(t.get("xlabel", "Hazard ratio" if kind == "cox" else "Odds ratio"),
-                       f"{where}.xlabel"),
+        "xlabel": _str(t.get("xlabel", _XLABELS[kind]), f"{where}.xlabel"),
     }
-    if kind == "cox":
+    if kind in ("cox", "fine_gray"):
         if "outcome" in t:
-            raise SpecError(f"{where}: cox takes time and event, not outcome")
+            raise SpecError(f"{where}: {kind} takes time and event, not outcome")
         opt["time"] = _column(t.get("time"), f"{where}.time")
         opt["event"] = _column(t.get("event"), f"{where}.event")
     else:
         if "time" in t or "event" in t:
             raise SpecError(f"{where}: logistic takes outcome, not time and event")
         opt["outcome"] = _column(t.get("outcome"), f"{where}.outcome")
-    if len(set(opt["predictors"])) != len(opt["predictors"]):
-        raise SpecError(f"{where}.predictors: listed twice")
+    if kind == "fine_gray":
+        opt["cause"] = _cause(t.get("cause", 1), f"{where}.cause")
+    elif "cause" in t:
+        raise SpecError(f"{where}: cause is for type = 'fine_gray'")
+    splines = t.get("splines", [])
+    opt["splines"] = _columns(splines, f"{where}.splines") if splines else []
+    missing = [c for c in opt["splines"] if c not in opt["predictors"]]
+    if missing:
+        raise SpecError(f"{where}.splines: not in predictors: {', '.join(missing)}")
+    if opt["splines"] and kind == "fine_gray":
+        raise SpecError(f"{where}.splines: not available for fine_gray")
+    knots = t.get("knots", 4)
+    if isinstance(knots, bool) or not isinstance(knots, int) or not 3 <= knots <= 7:
+        raise SpecError(f"{where}.knots must be an integer from 3 to 7")
+    if "knots" in t and not opt["splines"]:
+        raise SpecError(f"{where}.knots needs splines")
+    opt["knots"] = knots
+    return opt
+
+
+def _ps(t: dict, where: str) -> dict[str, Any]:
+    unknown = set(t) - _PS_KEYS
+    if unknown:
+        raise SpecError(f"{where}: unknown keys {sorted(unknown)}")
+    method = t.get("method", "match")
+    if method not in ("match", "iptw"):
+        raise SpecError(f"{where}.method must be 'match' or 'iptw'")
+    estimand = t.get("estimand", "ATT" if method == "match" else "ATE")
+    if estimand not in ESTIMANDS or (method == "match" and estimand != "ATT"):
+        raise SpecError(f"{where}.estimand: 'ATE', 'ATT' or 'ATO' for iptw; matching estimates 'ATT'")
+    if "caliper" in t and method != "match":
+        raise SpecError(f"{where}.caliper is for method = 'match'")
+    treated = t.get("treated")
+    if treated is not None and (isinstance(treated, bool) or not isinstance(treated, (str, int))):
+        raise SpecError(f"{where}.treated must be a string or an integer")
+    opt: dict[str, Any] = {
+        "data": _data_path(t.get("data"), f"{where}.data"),
+        "treatment": _column(t.get("treatment"), f"{where}.treatment"),
+        "treated": treated,
+        "covariates": _columns(t.get("covariates"), f"{where}.covariates"),
+        "method": method,
+        "estimand": estimand,
+        "caliper": _number(t.get("caliper", 0.2), f"{where}.caliper"),
+        "outcome": None,
+        "time": None,
+        "event": None,
+    }
+    if opt["treatment"] in opt["covariates"]:
+        raise SpecError(f"{where}.covariates: the treatment is not a covariate")
+    if "outcome" in t and ("time" in t or "event" in t):
+        raise SpecError(f"{where}: an outcome, or time and event, not both")
+    if "outcome" in t:
+        opt["outcome"] = _column(t["outcome"], f"{where}.outcome")
+    elif "time" in t or "event" in t:
+        opt["time"] = _column(t.get("time"), f"{where}.time")
+        opt["event"] = _column(t.get("event"), f"{where}.event")
+    opt["xlabel"] = _str(t.get("xlabel", "Absolute standardized mean difference"), f"{where}.xlabel")
     return opt
 
 
@@ -409,44 +509,211 @@ def write_km(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     return [fig_path, csv_path]
 
 
+def _quote(name: str) -> str:
+    return "`" + name.replace("\\", "\\\\").replace("`", "\\`") + "`"
+
+
+def _forest(table: pl.DataFrame, path: Path, xlabel: str) -> Path:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from .viz.forest import plot_forest
+
+    _save(plot_forest(table, ratio=True, xlabel=xlabel), path)
+    return path
+
+
 def write_model(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     opt = o.options
     where = f"model.{o.name}"
-    preds = opt["predictors"]
-    ys = [opt["time"], opt["event"]] if opt["type"] == "cox" else [opt["outcome"]]
+    preds, kind = opt["predictors"], opt["type"]
+    ys = [opt["time"], opt["event"]] if kind in ("cox", "fine_gray") else [opt["outcome"]]
     cols = list(dict.fromkeys(ys + preds))
     df = _read(base, opt["data"], cols).drop_nulls(cols)
     yname = ys[-1]
-    df = df.with_columns(_as_bool(df, yname, f"{where}.{'event' if opt['type'] == 'cox' else 'outcome'}"))
+    if kind == "fine_gray":
+        if not df.schema[yname].is_integer():
+            raise SpecError(f"{where}.event must hold integer cause codes (0 = censored)")
+        events = int((df[yname] == opt["cause"]).sum())
+    else:
+        df = df.with_columns(_as_bool(df, yname, f"{where}.{'event' if kind == 'cox' else 'outcome'}"))
+        events = int(df[yname].sum())
     if df.height < k:
         raise SpecError(f"{where}: fewer than {k} rows")
     _check_levels(df, preds, k, where)
-    if opt["type"] == "cox":
+    splines = opt["splines"]
+    for c in splines:
+        if not df.schema[c].is_numeric() or df.schema[c] == pl.Boolean:
+            raise SpecError(f"{where}.splines: {c!r} must be numeric")
+    if splines and df.height < SPLINE_ROWS * k:
+        raise SpecError(f"{where}: a spline needs at least {SPLINE_ROWS * k} rows")
+    terms = {c: f"rcs({_quote(c)}, {opt['knots']})" for c in splines}
+    rhs = " + ".join(terms.get(c, _quote(c)) for c in preds)
+    if kind == "cox":
         from .surv.cox import cox_ph
 
-        fit = cox_ph(df, opt["time"], opt["event"], preds)
-    else:
+        fit = cox_ph(df, f"Surv({_quote(opt['time'])}, {_quote(yname)}) ~ {rhs}")
+    elif kind == "logistic":
         from .models.fit import fit_glm
 
-        fit = fit_glm(df, opt["outcome"], preds, family="binomial")
-    tidy = (fit.tidy(exponentiate=True)
-            .filter(pl.col("term") != "(Intercept)")
-            .select("term", "estimate", "conf_low", "conf_high", "p_value")
-            .with_columns(n=pl.lit(df.height), events=pl.lit(int(df[yname].sum()))))
+        fit = fit_glm(df, f"{_quote(yname)} ~ {rhs}", family="binomial")
+    else:
+        from .surv.competing import fine_gray_regression
+
+        fit = fine_gray_regression(df, f"Surv({_quote(opt['time'])}, {_quote(yname)}) ~ {rhs}",
+                                   cause=opt["cause"])
+    terms = _spline_labels(fit, splines)
+    tidy = fit.tidy(exponentiate=True).filter(pl.col("term") != "(Intercept)")
+    for term in terms.values():
+        tidy = tidy.filter(~pl.col("term").str.starts_with(term))
+    tidy = (tidy.select("term", "estimate", "conf_low", "conf_high", "p_value")
+            .with_columns(n=pl.lit(df.height), events=pl.lit(events)))
     csv_path = out / f"{o.name}.csv"
     tidy.write_csv(csv_path)
     written = [csv_path]
-    if opt["forest"]:
-        import matplotlib
-
-        matplotlib.use("Agg")
-        from .viz.forest import plot_forest
-
-        fig_path = out / f"{o.name}.webp"
-        fig = plot_forest(tidy.drop("n", "events"), ratio=True, xlabel=opt["xlabel"])
-        _save(fig, fig_path)
-        written.insert(0, fig_path)
+    if opt["forest"] and tidy.height:
+        written.insert(0, _forest(tidy.drop("n", "events"), out / f"{o.name}.webp", opt["xlabel"]))
+    for c, term in terms.items():
+        written += _write_spline(fit, df, c, term, out / f"{o.name}_{c}", opt["xlabel"], events)
     return written
+
+
+def _spline_labels(fit: Any, columns: list[str]) -> dict[str, str]:
+    """Column -> the spline term's label in the fit (the formula parser drops simple backticks)."""
+    from .models.formula import Basis, _columns_in
+
+    computed = fit.design.computed or {}
+    return {c: next(label for label, expr in computed.items()
+                    if isinstance(expr, Basis) and _columns_in(expr) == [c]) for c in columns}
+
+
+def _write_spline(fit: Any, df: pl.DataFrame, column: str, term: str, stem: Path, ylabel: str,
+                  events: int) -> list[Path]:
+    """Ratio against the median, from the 5th to the 95th percentile, with the Wald tests."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import numpy as np
+
+    from .models.effects import spline_effect, spline_test
+    from .viz.effect import plot_spline_effect
+
+    lo, mid, hi = (float(df[column].quantile(q)) for q in (0.05, 0.5, 0.95))
+    grid = np.linspace(lo, hi, CURVE_POINTS)
+    curve = spline_effect(fit, df, column, at=grid, reference=mid, exponentiate=True)
+    tests = {r["part"]: r["p_value"] for r in spline_test(fit, term).iter_rows(named=True)}
+    table = (curve.select(pl.col(column).alias("x"), "estimate", "conf_low", "conf_high")
+             .with_columns(reference=pl.lit(mid), p_overall=pl.lit(tests["overall"]),
+                           p_nonlinear=pl.lit(tests.get("nonlinear")), n=pl.lit(df.height),
+                           events=pl.lit(events)))
+    csv_path, fig_path = stem.with_suffix(".csv"), stem.with_suffix(".webp")
+    table.write_csv(csv_path)
+    ax = plot_spline_effect(curve, column, ratio=True, ylabel=f"{ylabel} (vs {mid:.4g})")
+    _save(ax.figure, fig_path)
+    return [fig_path, csv_path]
+
+
+def _treated(df: pl.DataFrame, opt: dict[str, Any], where: str) -> pl.DataFrame:
+    """Replace the treatment column with 0/1 (1 = treated)."""
+    col, value = opt["treatment"], opt["treated"]
+    if value is None:
+        return df.with_columns(_as_bool(df, col, f"{where}.treatment").cast(pl.Int8))
+    levels = df[col].unique().to_list()
+    if len(levels) != 2 or value not in levels:
+        raise SpecError(f"{where}.treatment must have two values, one of them `treated`")
+    return df.with_columns((pl.col(col) == value).cast(pl.Int8))
+
+
+def write_ps(o: Output, base: Path, out: Path, k: int) -> list[Path]:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import numpy as np
+
+    from .viz.balance import plot_love
+
+    opt = o.options
+    where = f"ps.{o.name}"
+    trt, covs = opt["treatment"], opt["covariates"]
+    ys = [c for c in (opt["outcome"], opt["time"], opt["event"]) if c is not None]
+    cols = list(dict.fromkeys([trt] + covs + ys))
+    df = _treated(_read(base, opt["data"], cols).drop_nulls(cols), opt, where)
+    for y in ys[-1:]:
+        df = df.with_columns(_as_bool(df, y, f"{where}.{'outcome' if opt['outcome'] else 'event'}"))
+    _check_groups(df, trt, k, where)
+    _check_levels(df, covs, k, where)
+    formula = f"{_quote(trt)} ~ " + " + ".join(_quote(c) for c in covs)
+    treat = df[trt].to_numpy() == 1
+    if opt["method"] == "iptw":
+        from .models.weighting import propensity_weights
+
+        pw = propensity_weights(df, formula, estimand=opt["estimand"])
+        bal = pw.balance(distance=False).select("term", "diff_unadjusted", "diff_adjusted")
+        w = pw.weights
+        cluster = None
+    else:
+        from .models.matching import match_sample
+
+        m = match_sample(df, trt, covs, link="linear.logit", caliper=opt["caliper"])
+        bal = (m.balance().filter(pl.col("term") != "distance")
+               .select("term", pl.col("smd_all").alias("diff_unadjusted"),
+                       pl.col("smd_matched").alias("diff_adjusted")))
+        w = m.weights
+        cluster = m.subclass
+    if not np.all(np.isfinite(w)):
+        raise SpecError(f"{where}: some rows got no weight")
+    keep = w > 0
+    sizes = []
+    for label, arm in (("control", ~treat), ("treated", treat)):
+        part = w[arm & keep]
+        ess = float(part.sum() ** 2 / (part**2).sum()) if part.size else 0.0
+        sizes.append({"group": label, "n": int(arm.sum()), "n_after": int(part.size), "ess": ess})
+    if min(r["n_after"] for r in sizes) < k:
+        raise SpecError(f"{where}: an arm has fewer than {k} rows after {opt['method']}")
+    csv_path, fig_path, n_path = out / f"{o.name}.csv", out / f"{o.name}.webp", out / f"{o.name}_n.csv"
+    bal.rename({"diff_unadjusted": "smd_before", "diff_adjusted": "smd_after"}).write_csv(csv_path)
+    pl.DataFrame(sizes).write_csv(n_path)
+    _save(plot_love(bal, xlabel=opt["xlabel"]), fig_path)
+    written = [fig_path, csv_path, n_path]
+    if ys:
+        written.append(_ps_effect(df, opt, w, cluster, keep, out / f"{o.name}_effect.csv"))
+    return written
+
+
+def _ps_effect(df: pl.DataFrame, opt: dict[str, Any], w, cluster, keep, path: Path) -> Path:
+    """Treatment effect in the weighted (or matched) sample, with a robust SE.
+
+    Cox: weighted Cox, robust variance clustered on the matched pair (or the row).
+    Binary outcome: weighted logistic regression, the same sandwich.
+    """
+    import numpy as np
+
+    trt = opt["treatment"]
+    sub = df.with_columns(pl.Series("_w", w), pl.Series("_c", np.arange(df.height) if cluster is None
+                                                       else np.asarray(cluster)))
+    sub = sub.filter(pl.Series(keep))
+    if opt["outcome"] is None:
+        from .surv.cox import cox_ph
+
+        y = opt["event"]
+        fit = cox_ph(sub, opt["time"], y, [trt], weights="_w", cluster="_c")
+        measure = "hazard_ratio"
+    else:
+        from .models.covariance import cluster_covariance
+        from .models.fit import fit_glm
+
+        y = opt["outcome"]
+        fit = fit_glm(sub, y, [trt], family="binomial", weights="_w")
+        fit = replace(fit, covariance=cluster_covariance(fit, sub["_c"].to_numpy(), data=sub))
+        measure = "odds_ratio"
+    row = fit.tidy(exponentiate=True).filter(pl.col("term") == trt)
+    events = sub.group_by(trt).agg(pl.len().alias("n"), pl.col(y).sum().alias("events")).sort(trt)
+    out = row.select(pl.lit(measure).alias("measure"), pl.lit(opt["estimand"]).alias("estimand"),
+                     "estimate", "conf_low", "conf_high", "p_value").with_columns(
+        n_control=pl.lit(int(events["n"][0])), events_control=pl.lit(int(events["events"][0])),
+        n_treated=pl.lit(int(events["n"][1])), events_treated=pl.lit(int(events["events"][1])))
+    out.write_csv(path)
+    return path
 
 
 def hist_edges(lo: float, hi: float, bins: int):
@@ -519,7 +786,8 @@ def write_hist(o: Output, base: Path, out: Path, k: int) -> list[Path]:
     return [fig_path, csv_path]
 
 
-WRITERS = {"tableone": write_tableone, "km": write_km, "model": write_model, "hist": write_hist}
+WRITERS = {"tableone": write_tableone, "km": write_km, "model": write_model, "ps": write_ps,
+           "hist": write_hist}
 
 
 def run(spec: str | Path, *, studydata: Path, study: str, out: Path, k: int = DEFAULT_K,

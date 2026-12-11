@@ -159,3 +159,115 @@ def test_model_refuses_small_levels(tmp_path):
 def test_more_specs_refused(tmp_path, text, message):
     with pytest.raises(std.SpecError, match=message):
         std.load_spec(_spec(tmp_path, text))
+
+
+def _ps_data(tmp_path: Path, n: int = 400) -> Path:
+    rng = np.random.default_rng(1)
+    base = tmp_path / "sd" / "s1" / "cache"
+    base.mkdir(parents=True)
+    age = rng.normal(60, 10, n)
+    arm = np.where(rng.random(n) < 1 / (1 + np.exp(-(age - 60) / 10)), "B", "A")
+    pl.DataFrame({
+        "age": age,
+        "sex": rng.choice(["M", "F"], n),
+        "arm": arm,
+        "t": rng.exponential(3, n),
+        "ev": rng.integers(0, 2, n),
+        "cr": rng.integers(0, 3, n),
+        "comp": rng.integers(0, 2, n).astype(bool),
+    }).write_parquet(base / "p.parquet")
+    return tmp_path / "sd"
+
+
+PS = """
+[ps.psm]
+data = "cache/p.parquet"
+treatment = "arm"
+treated = "B"
+covariates = ["age", "sex"]
+time = "t"
+event = "ev"
+
+[ps.ipw]
+data = "cache/p.parquet"
+treatment = "arm"
+treated = "B"
+covariates = ["age", "sex"]
+method = "iptw"
+estimand = "ATO"
+outcome = "comp"
+
+[model.fg]
+type = "fine_gray"
+data = "cache/p.parquet"
+time = "t"
+event = "cr"
+cause = 2
+predictors = ["age", "arm"]
+
+[model.sp]
+type = "cox"
+data = "cache/p.parquet"
+time = "t"
+event = "ev"
+predictors = ["age", "sex"]
+splines = ["age"]
+knots = 3
+"""
+
+
+def test_ps_fine_gray_and_spline(tmp_path):
+    sd = _ps_data(tmp_path)
+    out = tmp_path / "out"
+    written, errors = std.run(_spec(tmp_path, PS), studydata=sd, study="s1", out=out)
+    assert errors == []
+    assert sorted(p.name for p in written) == [
+        "fg.csv", "fg.webp", "ipw.csv", "ipw.webp", "ipw_effect.csv", "ipw_n.csv",
+        "psm.csv", "psm.webp", "psm_effect.csv", "psm_n.csv", "sp.csv", "sp.webp", "sp_age.csv", "sp_age.webp"]
+    bal = pl.read_csv(out / "psm.csv")
+    assert bal.columns == ["term", "smd_before", "smd_after"]
+    age = bal.filter(pl.col("term") == "age")
+    assert abs(age["smd_after"][0]) < abs(age["smd_before"][0])
+    # overlap weights balance the means exactly
+    assert pl.read_csv(out / "ipw.csv")["smd_after"].abs().max() < 1e-8
+    n = pl.read_csv(out / "psm_n.csv")
+    assert n.columns == ["group", "n", "n_after", "ess"]
+    assert n["n_after"][0] == n["n_after"][1]
+    eff = pl.read_csv(out / "psm_effect.csv")
+    assert eff["measure"].to_list() == ["hazard_ratio"]
+    assert eff["n_treated"][0] == n["n_after"][1]
+    assert pl.read_csv(out / "ipw_effect.csv")["measure"].to_list() == ["odds_ratio"]
+    fg = pl.read_csv(out / "fg.csv")
+    assert fg["term"].to_list() == ["age", "armB"]
+    assert fg["events"][0] == int((pl.read_parquet(sd / "s1/cache/p.parquet")["cr"] == 2).sum())
+    sp = pl.read_csv(out / "sp.csv")
+    assert sp["term"].to_list() == ["sexM"]
+    curve = pl.read_csv(out / "sp_age.csv")
+    assert curve.height == std.CURVE_POINTS
+    ages = pl.read_parquet(sd / "s1/cache/p.parquet")["age"]
+    assert curve["x"].min() == pytest.approx(ages.quantile(0.05))
+    assert curve["x"].max() == pytest.approx(ages.quantile(0.95))
+    assert {"p_overall", "p_nonlinear", "reference"} <= set(curve.columns)
+
+
+def test_spline_needs_rows(tmp_path):
+    sd = _ps_data(tmp_path, n=150)
+    spec = PS[PS.index("[model.sp]"):]
+    written, errors = std.run(_spec(tmp_path, spec), studydata=sd, study="s1", out=tmp_path / "o")
+    assert written == [] and "at least 200 rows" in errors[0]
+
+
+@pytest.mark.parametrize("text, message", [
+    ('[ps.x]\ndata = "cache/p.parquet"\ntreatment = "arm"\ncovariates = ["age"]\nmethod = "cem"\n', "method"),
+    ('[ps.x]\ndata = "cache/p.parquet"\ntreatment = "arm"\ncovariates = ["age"]\nestimand = "ATE"\n', "ATT"),
+    ('[ps.x]\ndata = "cache/p.parquet"\ntreatment = "arm"\ncovariates = ["age"]\noutcome = "y"\ntime = "t"\n',
+     "not both"),
+    ('[ps.x]\ndata = "cache/p.parquet"\ntreatment = "arm"\ncovariates = ["arm"]\n', "not a covariate"),
+    ('[model.x]\ntype = "cox"\ndata = "cache/p.parquet"\ntime = "t"\nevent = "ev"\npredictors = ["age"]\n'
+     + 'splines = ["sex"]\n', "not in predictors"),
+    ('[model.x]\ntype = "logistic"\ndata = "cache/p.parquet"\noutcome = "ev"\npredictors = ["age"]\ncause = 1\n',
+     "fine_gray"),
+])
+def test_ps_and_model_specs_refused(tmp_path, text, message):
+    with pytest.raises(std.SpecError, match=message):
+        std.load_spec(_spec(tmp_path, text))

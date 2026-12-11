@@ -1,7 +1,8 @@
 """Linear and generalized linear mixed models.
 
 ``fit_mixed`` is the public mixed-model entry point, parallel to ``fit_ols`` /
-``fit_glm``. Gaussian LMMs call ``lme_python.lmer`` (lme-rs). Gamma GLMMs
+``fit_glm``. Gaussian LMMs use our own profiled (RE)ML in ``_lmm_pls``
+(``engine="pls"``; ``engine="lme"`` calls ``lme_python.lmer``). Gamma GLMMs
 and non-logit binomial links call ``lme_python.glmer``. Binomial (logit), Poisson, and
 negative binomial (NB2) GLMMs, with optional zero-inflation or hurdle parts,
 use the Laplace / adaptive Gauss–Hermite fit in ``_laplace``, which matches
@@ -25,6 +26,7 @@ from .formula import evaluate_offset, group_labels, is_formula, model_matrix, of
 _FAMILIES = ("gaussian", "binomial", "poisson", "gamma", "negative_binomial")
 _LME_ENGINES = {"lme", "lme-rs", "lme-python", "lme_python"}
 _LAPLACE_ENGINES = {"laplace"}
+_PLS_ENGINES = {"pls"}
 _LMER_TOLERANCE = 1e-8
 
 
@@ -259,9 +261,12 @@ def fit_mixed(
     counts from the zero-truncated distribution. The zero part has fixed
     effects only. See :meth:`MixedFit.zero_table`.
 
-    ``engine`` defaults to ``"laplace"`` for binomial (logit link), Poisson,
-    and negative binomial, and to ``"lme"`` (``lme-python`` / lme-rs) for
-    Gaussian, Gamma, and other binomial links. ``"laplace"`` maximises the
+    ``engine`` defaults to ``"pls"`` for Gaussian: profiled REML or ML on
+    penalized least squares (Bates et al. 2015) with one grouping factor,
+    which matches ``lmer``. ``"lme"`` (``lme-python`` / lme-rs) is the older
+    Gaussian engine and the default for Gamma and non-logit binomial links;
+    ``"laplace"`` is the default for binomial (logit link), Poisson, and
+    negative binomial. ``"laplace"`` maximises the
     Laplace approximation, or adaptive Gauss–Hermite quadrature with
     ``n_agq > 1`` and a single random intercept. The covariance inverts the
     Hessian over all parameters, as ``glmmTMB`` and ``glmer`` do.
@@ -333,6 +338,8 @@ def fit_mixed(
         return fit
     if offset is not None or formula_offset is not None:
         raise ValueError("offsets need engine='laplace' (binomial, Poisson, or negative binomial)")
+    if engine_key == "pls":
+        return _fit_pls(formula, design, y, labels, group_name, random_names, extra, method=method)
     return _fit_lme(
         data,
         formula,
@@ -349,8 +356,14 @@ def fit_mixed(
 def _normalize_engine(engine: str | None, family: str, link: str | None = None) -> str:
     laplace_ok = family in COUNT_FAMILIES and link in (None, "log") or family == "binomial" and link in (None, "logit")
     if engine is None:
+        if family == "gaussian" and link in (None, "identity"):
+            return "pls"
         return "laplace" if laplace_ok else "lme"
     key = engine.strip().lower()
+    if key in _PLS_ENGINES:
+        if family != "gaussian" or link not in (None, "identity"):
+            raise ValueError("engine='pls' fits Gaussian (identity link) models")
+        return "pls"
     if key in _LAPLACE_ENGINES:
         if not laplace_ok:
             raise ValueError("engine='laplace' fits binomial (logit), Poisson, and negative binomial (log) models")
@@ -359,7 +372,7 @@ def _normalize_engine(engine: str | None, family: str, link: str | None = None) 
         if family == "negative_binomial":
             raise ValueError("the negative binomial family needs engine='laplace'")
         return "lme"
-    raise ValueError("engine must be 'lme' or 'laplace'")
+    raise ValueError("engine must be 'pls', 'lme' or 'laplace'")
 
 
 def _prepare(
@@ -400,6 +413,67 @@ def _prepare(
     fe = " + ".join(predictor_names) if predictor_names else "1"
     formula = f"{outcome_name} ~ {fe} + ({re_rhs} | {group_name})"
     return formula, design, y, labels, group_name, random_names, extra, None
+
+
+def _random_columns(design: Design, random_names: list[str], extra: dict[str, np.ndarray]) -> np.ndarray:
+    columns = []
+    for name in random_names:
+        if name == "(Intercept)":
+            columns.append(np.ones(design.n_obs))
+        elif name in design.names:
+            columns.append(design.x[:, design.names.index(name)])
+        else:
+            columns.append(np.asarray(extra[name], dtype=float))
+    return np.column_stack(columns)
+
+
+def _fit_pls(
+    formula: str,
+    design: Design,
+    y: np.ndarray,
+    labels: list[object],
+    group_name: str,
+    random_names: list[str],
+    extra: dict[str, np.ndarray],
+    *,
+    method: str,
+) -> MixedFit:
+    from ._lmm_pls import fit_lmm_pls
+
+    if design.x.shape[1] and np.linalg.matrix_rank(design.x) < design.x.shape[1]:
+        raise ValueError("the fixed-effect design is rank deficient")
+    z = _random_columns(design, random_names, extra)
+    level_values, group = np.unique(np.asarray([str(v) for v in labels]), return_inverse=True)
+    result = fit_lmm_pls(design.x, z, y, group, reml=method == "reml")
+    ranef: dict[str, Any] = {"group": list(level_values), "blup": result.blups[:, 0]}
+    for k, name in enumerate(random_names):
+        if name != "(Intercept)":
+            ranef[name] = result.blups[:, k]
+    return MixedFit(
+        coefficients=result.coefficients,
+        covariance=result.covariance,
+        names=list(design.names),
+        n_obs=design.n_obs,
+        n_groups=len(level_values),
+        log_likelihood=-0.5 * result.deviance,
+        residual_variance=result.sigma2,
+        group_name=group_name,
+        random_names=list(random_names),
+        group_covariance=result.group_covariance,
+        method=method,
+        converged=result.converged,
+        n_iter=result.n_iter,
+        function_evals=result.function_evals,
+        x=design.x,
+        row_index=design.row_index,
+        design=design,
+        family="gaussian",
+        engine="pls",
+        link=None,
+        n_agq=1,
+        formula=formula,
+        ranef_frame=pl.DataFrame(ranef).sort("blup"),
+    )
 
 
 def _fit_lme(

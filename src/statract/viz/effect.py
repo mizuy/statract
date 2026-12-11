@@ -40,7 +40,15 @@ def plot_spline_effect(
     ax.plot(x, est, color=color, linewidth=1.6)
     ax.axhline(1.0 if ratio else 0.0, color="#555555", linewidth=0.8, linestyle="--")
     if ratio:
+        from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
+
+        from .forest import _format_ratio_tick, _ratio_ticks
+
         ax.set_yscale("log")
+        y0, y1 = ax.get_ylim()
+        ax.yaxis.set_major_locator(FixedLocator(_ratio_ticks(y0, y1)))
+        ax.yaxis.set_major_formatter(FuncFormatter(_format_ratio_tick))
+        ax.yaxis.set_minor_formatter(NullFormatter())
     ax.set_xlabel(xlabel or name)
     ax.set_ylabel(ylabel or ("Ratio (95% CI)" if ratio else "Difference in linear predictor"))
     ax.spines[["top", "right"]].set_visible(False)
