@@ -244,6 +244,7 @@ nav:
       - Survival:
           - surv: api/surv/surv.md
           - rmst: api/surv/rmst.md
+          - follow_up: api/surv/follow_up.md
       - Figures:
           - forest: api/viz/forest.md
           - km: api/viz/km.md
