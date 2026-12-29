@@ -8,5 +8,5 @@ dist/
 build/
 .numba-cache/
 
-# bibliome project view (symlinks to ~/lab/tools/bibliome entries)
+# bibliome project view (symlinks to ~/lab/bibliome entries)
 reference/bibliome/

@@ -9,7 +9,7 @@ syntax stay untouched.
 The bibliography is ``references.bib`` at the repo root. It holds only the
 entries the docs cite, copied from Paperpile by bibliome::
 
-    cd ~/lab/tools/bibliome
+    cd ~/lab/bibliome
     task bib PAPER_DIR=~/lab/statract
 
 Books are not in Paperpile. They live in ``books.yaml``, checked against the
