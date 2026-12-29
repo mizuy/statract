@@ -1,0 +1,13 @@
+name = "statcheck"
+version = "0.1.0"
+defaultTargets = ["StatCheck", "Examples", "export"]
+
+[[lean_lib]]
+name = "StatCheck"
+
+[[lean_lib]]
+name = "Examples"
+
+[[lean_exe]]
+name = "export"
+root = "Main"
