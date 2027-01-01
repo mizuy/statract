@@ -113,6 +113,7 @@
 | B. [報告ガイドライン](B_reporting-guidelines.md) | CONSORT、SPIRIT、STROBE、RECORD、TARGET、TRIPOD+AI、STARD、PRISMA と日本語訳 |
 | C. [P 値の読み方と書き方](C_p-value.md) | 統計モデルと検定統計量、モデル全体の合わなさとしての $P$ 値、よくある読み違い、ASA 声明、NEJM の報告指針、NEJM、JAMA、Lancet、BMJ の書き方（大文字か小文字か、斜体、0 の有無、桁数） |
 | D. [解析のためのデータの準備](D_tidy-data.md) | 崩れた台帳を整然データ（tidy data）に整える例と崩れ方の一覧、プライマリーキー、CSV を編集するときのチェックリスト、読み込んだあとの確認、表の結合、患者ごとの時系列、`exclude` 列による除外（DuckDB SQL と polars） |
+| E. [傾向スコア解析の指針](E_ps-guidelines.md) | 傾向スコアマッチングと IPTW の指針と提言（Austin らのチェックリスト、JAMA Guide to Statistics and Methods の関連回など）、設計から報告までの勧め、報告のチェックリスト、系統的レビューで多い誤り（第 5–7 章） |
 
 ## 文献 {#references}
 
@@ -132,6 +133,7 @@
 | ATO | average treatment effect in the overlap population | 重なり集団での平均処置効果 |
 | ATT | average treatment effect on the treated | 処置群での平均処置効果 |
 | AUC | area under the curve | 曲線下面積（ROC 曲線の下の面積） |
+| BMJ | British Medical Journal | （医学雑誌の名前） |
 | CART | classification and regression trees | 分類回帰木 |
 | CI | confidence interval | 信頼区間 |
 | CIF | cumulative incidence function | 累積発生関数 |
@@ -151,12 +153,14 @@
 | IPTW | inverse probability of treatment weighting | 治療の逆確率による重み付け |
 | IPW | inverse probability weighting | 逆確率重み付け |
 | IRLS | iteratively reweighted least squares | 反復重み付き最小 2 乗法 |
+| JAMA | Journal of the American Medical Association | （医学雑誌の名前） |
 | LASSO | least absolute shrinkage and selection operator | 係数の絶対値の和に罰をつける正則化 |
 | LOOCV | leave-one-out cross-validation | 一つ抜き交差検証 |
 | LR | likelihood ratio | 尤度比 |
 | MCMC | Markov chain Monte Carlo | マルコフ連鎖モンテカルロ法 |
 | MOR | median odds ratio | オッズ比の中央値 |
 | NEJM | New England Journal of Medicine | （医学雑誌の名前） |
+| NNT | number needed to treat | 治療必要数 |
 | NPV | negative predictive value | 陰性的中率 |
 | OR | odds ratio | オッズ比 |
 | PPV | positive predictive value | 陽性的中率 |

@@ -197,6 +197,8 @@ $$
 ::: {#refs}
 :::
 
+論文に使うときの指針と報告のチェックリストは、[付録 E](E_ps-guidelines.md) にまとめています。
+
 statract でのマッチングの通しの例は、[傾向スコアマッチング（RHC）](../examples/psm_rhc.md) にあります。右心カテーテル（right heart catheterization、RHC）のデータです。
 
 ## まとめ

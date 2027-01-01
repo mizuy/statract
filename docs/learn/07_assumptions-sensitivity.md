@@ -200,7 +200,7 @@ Hill 自身は、これを「基準」（criteria）ではなく「視点」（v
 - 主な仮定と、感度分析（E-value など）
 - できれば、方法を変えた解析（回帰の標準化と IPTW など）の結果
 
-観察研究の報告指針（STROBE、RECORD、TARGET）は [付録 B](B_reporting-guidelines.md#strobe) で紹介しています。
+観察研究の報告指針（STROBE、RECORD、TARGET）は [付録 B](B_reporting-guidelines.md#strobe) で紹介しています。傾向スコアを使うときの指針と、より細かい報告のチェックリストは [付録 E](E_ps-guidelines.md#checklist) にあります。
 
 ## 文献 {#references}
 

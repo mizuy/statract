@@ -145,6 +145,7 @@ nav:
               - B. 報告ガイドライン: learn/B_reporting-guidelines.md
               - C. P 値の読み方と書き方: learn/C_p-value.md
               - D. 解析のためのデータの準備: learn/D_tidy-data.md
+              - E. 傾向スコア解析の指針: learn/E_ps-guidelines.md
       - シミュレーションモデルと較正:
           - はじめに: learn/sim/index.md
           - 第 I 部 モデルを作る:

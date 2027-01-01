@@ -222,6 +222,8 @@ ATT の重みは、クリップなしの患者をクリップ群の背景に合�
 ::: {#refs}
 :::
 
+重み付けの指針と報告のチェックリストは、[付録 E](E_ps-guidelines.md) にまとめています。
+
 statract での通しの例は [IPTW（NHEFS）](../examples/iptw_nhefs.md) にあります。
 
 ## まとめ
