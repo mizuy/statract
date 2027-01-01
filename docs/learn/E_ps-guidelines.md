@@ -39,14 +39,14 @@ JAMA（Journal of the American Medical Association）の連載「JAMA Guide to S
 | 因果 DAG [@Lipsky2022-xk] | 調整する変数を図で選ぶ | [3.2](03_causal-basics.md#dag) |
 | 標的試験の模倣 [@Hernan2022-rl] | 観察データで「もし試験をしたら」を模倣する枠組み | [付録 B.4](B_reporting-guidelines.md#target) |
 
-BMJ（British Medical Journal）にも方法論の解説記事があり、上の Desai と Franklin はその一つです。
+BMJ（British Medical Journal）にも方法論の解説記事があり、上の Desai と Franklin はその一つです。Nature Methods の連載「Points of Significance」は、生命科学の研究者向けに統計の基本を解説しています。傾向スコアを扱った回はありませんが、関連と因果の違いと交絡の考え方は「Association, correlation and causation」[@Altman2015-tw] にあります。
 
 ## E.2 設計：データを見る前に決めること {#design}
 
 - **推定したいものを先に決めます。**全員での効果（ATE、average treatment effect、平均処置効果）か、治療を受けた患者での効果（ATT、average treatment effect on the treated、処置群での平均処置効果）かで、使う方法が変わります [@Austin2021-im]。マッチングは「相手が見つかった患者」、IPTW は「全員」、重なりの重みは「どちらの治療もありうる患者」についての答えになります [@Thomas2020-ms]。詳しくは [6.5](06_iptw.md#estimands) です。
 - **試験の計画書のように書きます。**対象、治療の定義、追跡の開始、アウトカムを、標的試験の形で決めます [@Hernan2022-rl]。
 - **どちらかの治療に絶対的な禁忌がある患者は、設計の段階で除きます** [@Austin2021-im]。ランダム化比較試験（randomized controlled trial、RCT）で組み入れないのと同じです。正値性の問題で、[7.1](07_assumptions-sensitivity.md#positivity) で扱います。
-- **交絡因子を十分に測ります。**傾向スコアがそろえるのは、測った変数だけです [@Austin2021-im]。治療の選ばれ方が予後と結びつく「適応による交絡」を、臨床の知識で洗い出します [@Kyriacou2016-ur]。
+- **交絡因子を十分に測ります。**治療とアウトカムに共通の原因（交絡因子）があると、因果がなくても関連が生まれます [@Altman2015-tw]。傾向スコアがそろえるのは、測った変数だけです [@Austin2021-im]。治療の選ばれ方が予後と結びつく「適応による交絡」を、臨床の知識で洗い出します [@Kyriacou2016-ur]。
 - **解析の計画を先に立て、早めに統計家に相談します** [@Zakrison2018-ya]。
 - **アウトカムを見ないで、傾向スコアとバランスを作ります。**バランスが十分になってから、はじめてアウトカムを比べます [@Austin2021-im; @Stuart2010-ke]。
 
