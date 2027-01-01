@@ -39,7 +39,7 @@ JAMA（Journal of the American Medical Association）の連載「JAMA Guide to S
 | 因果 DAG [@Lipsky2022-xk] | 調整する変数を図で選ぶ | [3.2](03_causal-basics.md#dag) |
 | 標的試験の模倣 [@Hernan2022-rl] | 観察データで「もし試験をしたら」を模倣する枠組み | [付録 B.4](B_reporting-guidelines.md#target) |
 
-BMJ（British Medical Journal）にも方法論の解説記事があり、上の Desai と Franklin はその一つです。Nature Methods の連載「Points of Significance」は、生命科学の研究者向けに統計の基本を解説しています。傾向スコアを扱った回はありませんが、関連と因果の違いと交絡の考え方は「Association, correlation and causation」[@Altman2015-tw] にあります。
+BMJ（British Medical Journal）にも方法論の解説記事があり、上の Desai と Franklin はその一つです。Nature Methods の連載「Points of Significance」は、生命科学の研究者向けに統計の基本を解説しています。傾向スコアより手前の内容ですが、関連と因果の違いと交絡の考え方は「Association, correlation and causation」[@Altman2015-tw] にあります。
 
 ## E.2 設計：データを見る前に決めること {#design}
 
